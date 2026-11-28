@@ -68,6 +68,11 @@ parts:
     plugin: rust
     source: .
     rust-path: [config, shell]
+    # core24's packaged rustc (1.75) is too old for the gtk-rs 0.22
+    # generation; the rust plugin drives rustup to fetch a current stable.
+    rust-channel: stable
+    build-snaps: [rustup]
+    build-packages: [git]
     override-pull: |
       craftctl default
       craftctl set version="$(git describe --tags --always --dirty 2>/dev/null || echo 0.1.0)"
