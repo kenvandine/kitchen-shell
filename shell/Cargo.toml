@@ -11,9 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 kitchen-config = { path = "../config" }
-# Same gtk-rs generation as gamepad-shell. Feature floors are held to what
-# core24's gnome-46-2404 runtime ships (GTK 4.14, libadwaita 1.5,
-# WebKitGTK 6.0 >= 2.44), since that's what the snap actually runs against.
+# Same gtk-rs generation as gamepad-shell. Feature floors stay at what
+# Ubuntu 24.04 ships (GTK 4.14, libadwaita 1.5) so CI and 24.04 dev
+# machines build it too; the core26 snap stages newer versions.
 glib = "0.22"
 gio = "0.22"
 gtk4 = { version = "0.11", package = "gtk4", features = ["v4_14"] }

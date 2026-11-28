@@ -9,12 +9,12 @@ trap 'rm -f "$raw"' EXIT
 
 # One `snapctl get -d <key>` per key: a single multi-key get errors out on
 # keys that were never set.
-for key in $("$SNAP/bin/kitchen-config" keys); do
+for key in $("$SNAP/usr/bin/kitchen-config" keys); do
     snapctl get -d "$key" 2>/dev/null >> "$raw" || true
 done
 
 out="$SNAP_DATA/config.json"
-"$SNAP/bin/kitchen-config" normalize < "$raw" > "$out.tmp"
+"$SNAP/usr/bin/kitchen-config" normalize < "$raw" > "$out.tmp"
 mv "$out.tmp" "$out"   # atomic: the shell never reads a half-written file
 
 case "$(snapctl get daemon)" in

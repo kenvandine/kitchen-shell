@@ -45,14 +45,6 @@ snap wait system seed.loaded
 connect kitchen-shell:wayland      ubuntu-frame:wayland
 connect ubuntu-frame-osk:wayland   ubuntu-frame:wayland
 
-# The gnome extension's content snaps (GTK4, libadwaita, WebKitGTK, Mesa,
-# themes). Content plugs only auto-connect to a provider from the same
-# publisher, which an unasserted snap never matches.
-connect kitchen-shell:gnome-46-2404  gnome-46-2404:gnome-46-2404
-connect kitchen-shell:gpu-2404       mesa-2404:gpu-2404
-connect kitchen-shell:gtk-3-themes   gtk-common-themes:gtk-3-themes
-connect kitchen-shell:icon-themes    gtk-common-themes:icon-themes
-connect kitchen-shell:sound-themes   gtk-common-themes:sound-themes
 connect kitchen-shell:opengl         :opengl
 
 if [ -n "$SITES" ] && [ -f "$SITES" ]; then
@@ -66,8 +58,6 @@ if [ -n "$SITES" ] && [ -f "$SITES" ]; then
     fi
 fi
 
-# Restart so the daemon picks up interfaces connected after it started
-# (content snaps are mounted at connect time; the running process can't
-# see them without a restart).
+# Restart so the daemon picks up interfaces connected after it started.
 snap restart kitchen-shell
 log "done"

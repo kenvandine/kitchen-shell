@@ -127,10 +127,11 @@ snapcraft pack
 
 ### 2. The Pi 5 image
 
-[`model/kitchen-pi5.json`](model/kitchen-pi5.json) is an Ubuntu Core 24,
-`grade: dangerous` model: the `pi` gadget and `pi-kernel` (24 tracks),
-`ubuntu-frame`, `ubuntu-frame-osk`, the gnome/mesa content snaps, and
-kitchen-shell side-loaded.
+[`model/kitchen-pi5.json`](model/kitchen-pi5.json) is an Ubuntu Core 26,
+`grade: dangerous` model: the `pi` gadget and `pi-kernel` (26 tracks),
+`ubuntu-frame` and `ubuntu-frame-osk` (their 24 tracks, which are core24
+snaps, hence core24 and mesa-2404 in the model too), and kitchen-shell
+side-loaded.
 
 ```sh
 cd model
@@ -158,8 +159,7 @@ models. On first boot it:
 2. sets the hostname and timezone, and joins Wi-Fi if `wifi.env` was given,
 3. runs [`model/setup-device.sh`](model/setup-device.sh) once seeding
    finishes: it makes the `snap connect`s a side-loaded snap can't get from
-   store auto-connect (wayland to Frame, plus the gnome/mesa/theme content
-   snaps), applies `sites.json`, and restarts the shell.
+   store auto-connect (wayland to Frame), applies `sites.json`, and restarts the shell.
 
 ### Changing sites later
 
@@ -209,7 +209,8 @@ Layout:
 * `config/`: `kitchen-config`, the option schema and validation (no GTK, so
   the configure hook can run it), with unit tests
 * `shell/`: the GTK4 shell (`ui.rs`, `style.css`)
-* `snap/`: snapcraft.yaml (core24, gnome extension), `install` and
+* `snap/`: snapcraft.yaml (core26; GTK4, libadwaita, WebKitGTK and Mesa
+  staged from the 26.04 archive, as gamepad-shell does), `install` and
   `configure` hooks, and `wayland-launch`, which waits for Frame's socket
 * `model/`: model assertion, image build, first-boot and SSH provisioning
 

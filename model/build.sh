@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Builds the kitchen counter Ubuntu Core 24 image for Raspberry Pi 5:
+# Builds the kitchen counter Ubuntu Core 26 image for Raspberry Pi 5:
 # signs kitchen-pi5.json, then runs `ubuntu-image snap` with the locally
 # built kitchen-shell snap side-loaded (unasserted, seeds as revision x1).
 #
@@ -109,7 +109,7 @@ snap sign -k "$SIGN_KEY" kitchen-pi5.json > out/kitchen-pi5.model
 set -- ubuntu-image snap out/kitchen-pi5.model --snap "$SNAP_FILE" -O out
 
 if [ -z "$KEYS" ]; then
-    echo "need at least one --github-user or --ssh-key: Ubuntu Core 24 on the Pi has" >&2
+    echo "need at least one --github-user or --ssh-key: Ubuntu Core 26 on the Pi has" >&2
     echo "no console setup, so cloud-init's 'kitchen' user is the only way in" >&2
     exit 1
 fi

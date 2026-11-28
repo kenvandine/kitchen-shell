@@ -5,18 +5,24 @@
     "series": "16",
     "model": "kitchen-pi5",
     "architecture": "arm64",
-    "base": "core24",
+    "base": "core26",
     "grade": "dangerous",
     "snaps": [
         {
             "name": "pi",
             "type": "gadget",
-            "default-channel": "24/stable"
+            "default-channel": "26/stable"
         },
         {
             "name": "pi-kernel",
             "type": "kernel",
-            "default-channel": "24/stable"
+            "default-channel": "26/stable"
+        },
+        {
+            "name": "core26",
+            "type": "base",
+            "default-channel": "latest/stable",
+            "id": "cUqM61hRuZAJYmIS898Ux66VY61gBbZf"
         },
         {
             "name": "core24",
@@ -45,18 +51,6 @@
             "type": "app",
             "default-channel": "latest/stable",
             "id": "HyhSEBPv3vHsW6uOHkQR384NgI7S6zpj"
-        },
-        {
-            "name": "gnome-46-2404",
-            "type": "app",
-            "default-channel": "latest/stable",
-            "id": "ew7OxpbRTxfK7ImpIygRR85lkxvU7Pzt"
-        },
-        {
-            "name": "gtk-common-themes",
-            "type": "app",
-            "default-channel": "latest/stable",
-            "id": "jZLfBRzf1cYlYysIjD2bwSzNtngY0qit"
         },
         {
             "name": "kitchen-shell",
