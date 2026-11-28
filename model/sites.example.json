@@ -1,0 +1,7 @@
+[
+    {"id": "ha",      "name": "Home Assistant", "url": "http://homeassistant.local:8123/lovelace/kitchen", "icon": "🏠"},
+    {"id": "recipes", "name": "Recipes",        "url": "http://mealie.lan:9000",                           "icon": "🍲"},
+    {"id": "grocy",   "name": "Groceries",      "url": "http://grocy.lan",                                 "icon": "🛒"},
+    {"id": "cameras", "name": "Cameras",        "url": "http://frigate.lan:5000",                          "icon": "camera-web-symbolic"},
+    {"id": "music",   "name": "Music",          "url": "http://music-assistant.lan:8095",                  "icon": "🎵"}
+]

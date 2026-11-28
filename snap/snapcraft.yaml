@@ -1,0 +1,157 @@
+name: kitchen-shell
+title: Kitchen Shell
+base: core26
+adopt-info: kitchen-shell
+summary: Touch launcher for homelab web UIs on a kitchen counter screen
+description: |
+  A touch-first launcher for an Ubuntu Core kiosk: a big clock, one large
+  tile per site, and an always-visible rail so Home Assistant, the recipe
+  book, or anything else on the homelab is one tap away. Each site keeps
+  its own live web view, so switching is instant and logins persist.
+
+  Runs as a Wayland client of Ubuntu Frame (Mir). Sites are configured
+  entirely through snap config, for example:
+
+    snap set kitchen-shell sites.ha.name="Home Assistant" \
+                           sites.ha.url=http://homeassistant.local:8123
+
+  See the README for every option.
+license: GPL-3.0-or-later
+source-code: https://github.com/kenvandine/kitchen-shell
+issues: https://github.com/kenvandine/kitchen-shell/issues
+website: https://github.com/kenvandine/kitchen-shell
+
+grade: devel
+confinement: strict
+
+platforms:
+  arm64:   # Raspberry Pi 5 - the target
+  amd64:   # for testing in a VM / nested on a desktop
+
+# No gnome extension: like gamepad-shell on core26, GTK4, libadwaita,
+# WebKitGTK 6.0 and Mesa are staged straight from the 26.04 archive (see
+# the kitchen-shell part), so there are no content snaps to connect.
+# What that costs is the handful of compiled-in host paths below, which
+# would otherwise point outside the snap.
+layout:
+  # WebKit execs WebKitWebProcess/WebKitNetworkProcess from here.
+  /usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/webkitgtk-6.0:
+    bind: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/webkitgtk-6.0
+  # fontconfig's staged conf.d entries are absolute symlinks into here,
+  # and fonts.conf lists /usr/share/fonts as its font directory.
+  /usr/share/fontconfig:
+    bind: $SNAP/usr/share/fontconfig
+  /usr/share/fonts:
+    bind: $SNAP/usr/share/fonts
+
+apps:
+  kitchen-shell:
+    command: usr/bin/kitchen-shell
+    command-chain: [bin/wayland-launch]
+    # A system daemon, as Ubuntu Frame's own IoT examples do: it starts at
+    # boot, waits for Frame's Wayland socket and restarts if it ever exits.
+    # The `daemon` option (see hooks) turns it off on classic desktops so
+    # installing the snap there for testing doesn't start a stray service.
+    daemon: simple
+    restart-condition: always
+    restart-delay: 3s
+    plugs:
+      - wayland
+      - opengl
+      - network
+      - audio-playback
+    environment:
+      # WebKit's own bubblewrap sandbox can't nest inside snap confinement;
+      # the snap's AppArmor/seccomp sandbox is what isolates it instead.
+      WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
+      XDG_DATA_DIRS: $SNAP/usr/share
+      XDG_DATA_HOME: $SNAP_USER_DATA/.local/share
+      XDG_CACHE_HOME: $SNAP_USER_COMMON/.cache
+      XDG_CONFIG_HOME: $SNAP_USER_DATA/.config
+      GSETTINGS_SCHEMA_DIR: $SNAP/usr/share/glib-2.0/schemas
+      # glib-networking: without it every https:// site fails with "TLS
+      # support is not available".
+      GIO_MODULE_DIR: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/gio/modules
+      GDK_PIXBUF_MODULE_FILE: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/gdk-pixbuf-2.0/2.10.0/loaders.cache
+      FONTCONFIG_PATH: $SNAP/etc/fonts
+      # Mesa / GLVND look for their drivers and vendor files at host paths
+      # by default - the same three overrides gamepad-shell needed.
+      __EGL_VENDOR_LIBRARY_DIRS: $SNAP/usr/share/glvnd/egl_vendor.d
+      LIBGL_DRIVERS_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/dri
+      GBM_BACKENDS_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/gbm
+      # Video (camera feeds, recipe videos) goes through GStreamer.
+      GST_PLUGIN_SYSTEM_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/gstreamer-1.0
+      GST_PLUGIN_SCANNER: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner
+      GST_REGISTRY: $SNAP_USER_COMMON/.cache/gstreamer-registry.bin
+
+  # `kitchen-shell.config-check < file` - validate a config by hand.
+  config-check:
+    command: usr/bin/kitchen-config normalize
+
+parts:
+  kitchen-shell:
+    plugin: nil
+    source: .
+    # 26.04's own cargo is new enough for gtk-rs 0.22, so no rustup.
+    build-packages:
+      - cargo
+      - rustc
+      - git
+      - pkg-config
+      - libgtk-4-dev
+      - libadwaita-1-dev
+      - libwebkitgtk-6.0-dev
+    stage-packages:
+      - libgtk-4-1
+      - libadwaita-1-0
+      - libwebkitgtk-6.0-4
+      - glib-networking
+      - gsettings-desktop-schemas
+      - libglib2.0-bin
+      - librsvg2-common
+      - shared-mime-info
+      - adwaita-icon-theme
+      - hicolor-icon-theme
+      - fontconfig-config
+      - fonts-ubuntu
+      # Emoji are the easiest site icons; without a colour emoji font
+      # they'd render as empty boxes on Core, which ships no fonts.
+      - fonts-noto-color-emoji
+      - libgl1-mesa-dri
+      - libegl-mesa0
+      - libegl1
+      - libgles2
+      - libgbm1
+      - gstreamer1.0-plugins-base
+      - gstreamer1.0-plugins-good
+      - gstreamer1.0-plugins-bad
+      - gstreamer1.0-libav
+      - gstreamer1.0-gl
+    override-pull: |
+      craftctl default
+      craftctl set version="$(git describe --tags --always --dirty 2>/dev/null || echo 0.1.0)"
+    override-build: |
+      cargo build --release --locked --bin kitchen-shell --bin kitchen-config
+      install -D -m0755 target/release/kitchen-shell "$CRAFT_PART_INSTALL/usr/bin/kitchen-shell"
+      install -D -m0755 target/release/kitchen-config "$CRAFT_PART_INSTALL/usr/bin/kitchen-config"
+
+  launchers:
+    plugin: dump
+    source: snap/local
+    organize:
+      '*': bin/
+
+  # Same post-prime cache steps as gamepad-shell: both caches have to be
+  # generated against the final, merged prime tree.
+  caches:
+    plugin: nil
+    after: [kitchen-shell]
+    override-prime: |
+      craftctl default
+      triplet="$CRAFT_ARCH_TRIPLET_BUILD_FOR"
+      loaders="$CRAFT_PRIME/usr/lib/$triplet/gdk-pixbuf-2.0/2.10.0"
+      "$CRAFT_PRIME/usr/lib/$triplet/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders" \
+          "$loaders"/loaders/*.so \
+        | sed "s|$CRAFT_PRIME|/snap/$CRAFT_PROJECT_NAME/current|g" \
+        > "$loaders/loaders.cache"
+      glib-compile-schemas "$CRAFT_PRIME/usr/share/glib-2.0/schemas"

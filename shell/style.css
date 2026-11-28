@@ -1,0 +1,93 @@
+/* kitchen-shell - sized for a 10" 1080p panel at arm's length. */
+
+.rail {
+  padding: 12px 8px;
+  min-width: 112px;
+  background-color: alpha(@window_fg_color, 0.04);
+  border-right: 1px solid alpha(@window_fg_color, 0.08);
+}
+
+.rail-button {
+  min-width: 96px;
+  min-height: 92px;
+  padding: 6px 4px;
+  border-radius: 18px;
+}
+
+.rail-button .button-label {
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.rail-button.active {
+  background-color: alpha(@accent_bg_color, 0.22);
+}
+
+.rail-button.active .button-label {
+  opacity: 1;
+  font-weight: bold;
+}
+
+.home {
+  padding: 32px 48px 24px 48px;
+}
+
+.clock {
+  font-size: 128px;
+  font-weight: 300;
+  font-feature-settings: "tnum";
+}
+
+.date {
+  font-size: 28px;
+  opacity: 0.7;
+  margin-bottom: 40px;
+}
+
+.tile {
+  min-width: 260px;
+  min-height: 220px;
+  border-radius: 28px;
+  background-color: alpha(@card_bg_color, 0.9);
+  box-shadow: 0 2px 6px alpha(black, 0.18);
+}
+
+.tile:active {
+  background-color: alpha(@accent_bg_color, 0.30);
+}
+
+.tile .button-label {
+  font-size: 22px;
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.letter-icon {
+  border-radius: 9999px;
+  background-color: alpha(@accent_bg_color, 0.85);
+  color: @accent_fg_color;
+  font-weight: bold;
+}
+
+.favicon {
+  border-radius: 12px;
+}
+
+.load-progress trough,
+.load-progress progress {
+  min-height: 4px;
+}
+
+.site-error {
+  background-color: @window_bg_color;
+}
+
+.site-error .retry {
+  min-height: 56px;
+  min-width: 200px;
+  font-size: 20px;
+}
+
+.error-detail {
+  font-size: 18px;
+}
