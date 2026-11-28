@@ -1,0 +1,12 @@
+/target
+*.snap
+/parts
+/stage
+/prime
+# image build outputs and local secrets
+/model/out/
+/model/*.model
+/model/user-data.yaml
+/model/sites.json
+/model/wifi.env
+config.json
