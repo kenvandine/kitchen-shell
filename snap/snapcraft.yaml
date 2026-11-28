@@ -1,0 +1,79 @@
+name: kitchen-shell
+title: Kitchen Shell
+base: core24
+adopt-info: kitchen-shell
+summary: Touch launcher for homelab web UIs on a kitchen counter screen
+description: |
+  A touch-first launcher for an Ubuntu Core kiosk: a big clock, one large
+  tile per site, and an always-visible rail so Home Assistant, the recipe
+  book, or anything else on the homelab is one tap away. Each site keeps
+  its own live web view, so switching is instant and logins persist.
+
+  Runs as a Wayland client of Ubuntu Frame (Mir). Sites are configured
+  entirely through snap config, for example:
+
+    snap set kitchen-shell sites.ha.name="Home Assistant" \
+                           sites.ha.url=http://homeassistant.local:8123
+
+  See the README for every option.
+license: GPL-3.0-or-later
+source-code: https://github.com/kenvandine/kitchen-shell
+issues: https://github.com/kenvandine/kitchen-shell/issues
+website: https://github.com/kenvandine/kitchen-shell
+
+grade: devel
+confinement: strict
+
+platforms:
+  arm64:   # Raspberry Pi 5 - the target
+  amd64:   # for testing in a VM / nested on a desktop
+
+apps:
+  kitchen-shell:
+    command: bin/kitchen-shell
+    # The gnome extension supplies GTK4, libadwaita and WebKitGTK 6.0 from
+    # the gnome-46-2404 content snap, plus Mesa via gpu-2404 - nothing
+    # graphical is bundled here.
+    extensions: [gnome]
+    command-chain: [bin/wayland-launch]
+    # A system daemon, as Ubuntu Frame's own IoT examples do: it starts at
+    # boot, waits for Frame's Wayland socket and restarts if it ever exits.
+    # The `daemon` option (see hooks) turns it off on classic desktops so
+    # installing the snap there for testing doesn't start a stray service.
+    daemon: simple
+    restart-condition: always
+    restart-delay: 3s
+    plugs:
+      - wayland
+      - opengl
+      - network
+      - audio-playback
+    environment:
+      # WebKit's own bubblewrap sandbox can't nest inside snap confinement;
+      # the snap's AppArmor/seccomp sandbox is what isolates it instead.
+      WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
+
+  # `kitchen-shell.config-check < file` - validate a config by hand.
+  config-check:
+    command: bin/kitchen-config normalize
+
+layout:
+  # WebKit execs its helper processes (WebKitWebProcess, WebKitNetworkProcess)
+  # from this compiled-in path; point it at the gnome-46-2404 runtime copy.
+  /usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/webkitgtk-6.0:
+    bind: $SNAP/gnome-platform/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/webkitgtk-6.0
+
+parts:
+  kitchen-shell:
+    plugin: rust
+    source: .
+    rust-path: [config, shell]
+    override-pull: |
+      craftctl default
+      craftctl set version="$(git describe --tags --always --dirty 2>/dev/null || echo 0.1.0)"
+
+  launchers:
+    plugin: dump
+    source: snap/local
+    organize:
+      '*': bin/

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Collect kitchen-shell's options, validate them, and publish the result
+# as $SNAP_DATA/config.json for the shell to live-reload. Exiting non-zero
+# makes `snap set` fail with our message and keeps the old config.
+set -eu
+
+raw=$(mktemp)
+trap 'rm -f "$raw"' EXIT
+
+# One `snapctl get -d <key>` per key: a single multi-key get errors out on
+# keys that were never set.
+for key in $("$SNAP/bin/kitchen-config" keys); do
+    snapctl get -d "$key" 2>/dev/null >> "$raw" || true
+done
+
+out="$SNAP_DATA/config.json"
+"$SNAP/bin/kitchen-config" normalize < "$raw" > "$out.tmp"
+mv "$out.tmp" "$out"   # atomic: the shell never reads a half-written file
+
+case "$(snapctl get daemon)" in
+    true)  snapctl start --enable "$SNAP_INSTANCE_NAME.kitchen-shell" 2>&1 || true ;;
+    false) snapctl stop --disable "$SNAP_INSTANCE_NAME.kitchen-shell" 2>&1 || true ;;
+    "")    ;;
+    *)     echo "daemon must be true or false" >&2; exit 1 ;;
+esac

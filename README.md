@@ -1,0 +1,218 @@
+# Kitchen Shell
+
+A touch-first Ubuntu Core appliance for the kitchen counter: a Raspberry Pi 5
+(8GB) driving a 10" 1080p touchscreen, giving one-tap access to the homelab's
+web UIs (the Home Assistant dashboard, the recipe book, groceries, cameras,
+whatever else).
+
+It follows the same shape as [gamepad-shell](https://github.com/kenvandine/gamepad-shell)
+and [gamepad-model](https://github.com/kenvandine/gamepad-model), cut down to
+what a kiosk needs:
+
+```
+ ┌────────────────────────────────────────────────────────────┐
+ │  ubuntu-frame (Mir)      fullscreen Wayland compositor      │
+ │  ubuntu-frame-osk        on-screen keyboard (for logins)    │
+ │                                                            │
+ │  kitchen-shell (Rust / GTK4 / libadwaita / WebKitGTK 6.0)   │
+ │   ┌──────┬─────────────────────────────────────────────┐   │
+ │   │ Home │            11:36 AM                          │   │
+ │   │ 🏠   │     Saturday, November 28                    │   │
+ │   │ 🍲   │   ┌────────┐ ┌────────┐ ┌────────┐            │   │
+ │   │ 🛒   │   │  🏠    │ │  🍲    │ │  🛒    │  ...       │   │
+ │   │ ...  │   │  HA    │ │Recipes │ │Grocery │            │   │
+ │   │ Back │   └────────┘ └────────┘ └────────┘            │   │
+ │   │Reload│                                               │   │
+ │   └──────┴─────────────────────────────────────────────┘   │
+ └────────────────────────────────────────────────────────────┘
+```
+
+Unlike gamepad-shell there is no custom compositor: Ubuntu Frame already is
+the right Mir shell for a single fullscreen app, and it comes from the store
+with its own interface connections. kitchen-shell is one ordinary Wayland
+client.
+
+## What it does
+
+* **Home screen**: a large clock and date, and one big tile per site.
+* **Rail**: always on the left edge, with Home, every site, Back and Reload,
+  so nothing is ever more than one tap away. Tapping the site you're already
+  on takes it back to its start page.
+* **One live web view per site**, all loaded at boot and kept alive, so
+  switching is instant and nobody loses their place. Cookies and site
+  storage persist across reboots and refreshes, so you log in to Home
+  Assistant once.
+* **Unreachable sites** show a clear "Can't reach ..." page with a big Try
+  again button, and retry on their own every 30 seconds (handy when a
+  container restarts).
+* **Idle return**: optionally go back to the default site, reset to its start
+  URL, after N minutes untouched.
+* **Kiosk-safe**: links that open new windows stay in the same view;
+  notification, camera and location permission requests are denied;
+  swipe-from-edge goes back.
+* **Icons**: an emoji, a symbolic icon name, or an image path; if you don't
+  set one, the site's favicon is used once it loads.
+* **Live config**: `snap set` changes are validated and applied immediately,
+  with no restart and no reload of sites that didn't change.
+
+## Configuring sites
+
+Everything is snap config. Nothing is hardcoded.
+
+Per key, handy for one-off edits:
+
+```sh
+sudo snap set kitchen-shell \
+  sites.ha.name="Home Assistant" \
+  sites.ha.url=http://homeassistant.local:8123/lovelace/kitchen \
+  sites.ha.icon=🏠 \
+  sites.ha.order=1 \
+  sites.recipes.name=Recipes \
+  sites.recipes.url=http://mealie.lan:9000 \
+  sites.recipes.icon=🍲 \
+  sites.recipes.order=2
+
+sudo snap unset kitchen-shell sites.recipes      # remove one
+```
+
+Or all at once from a JSON array, where array order is display order (see
+[`model/sites.example.json`](model/sites.example.json)):
+
+```sh
+sudo snap set kitchen-shell sites="$(cat sites.json)"
+```
+
+| Site field | |
+| --- | --- |
+| `url` | **required**, `http://` or `https://` |
+| `name` | label on the tile and rail (default: the id) |
+| `icon` | emoji/text, a `*-symbolic` icon name, or an absolute image path. Default: favicon, then first letter |
+| `zoom` | per-site page zoom, overrides the global `zoom` |
+| `order` | sort key in the per-key form (ties sort by id) |
+
+Site ids are snap config keys, so they're lowercase letters, digits and `-`.
+
+| Option | Default | |
+| --- | --- | --- |
+| `default-site` | *(home screen)* | site id shown at boot and returned to when idle |
+| `idle-timeout` | `0` (off) | minutes without a touch before returning to `default-site` or home |
+| `ignore-tls-errors` | `false` | accept self-signed certificates (common in homelabs) |
+| `zoom` | `1.0` | global page zoom, 0.25 to 5.0 |
+| `theme` | `dark` | `dark`, `light` or `system` |
+| `clock-format` | `24h` | `24h` or `12h` |
+| `daemon` | `true` on Core | run the shell as a service. Defaults to `false` on classic |
+
+A bad value is rejected by `snap set` with a message saying what's wrong,
+and the running config stays as it was:
+
+```
+$ sudo snap set kitchen-shell sites.ha.url=homeassistant.local
+error: cannot perform the following tasks:
+- Run configure hook of "kitchen-shell" snap (run hook "configure":
+  kitchen-shell: sites.ha.url must be an http:// or https:// URL with a host (got "homeassistant.local"))
+```
+
+## Building the image
+
+Two steps: the snap, then the Ubuntu Core image.
+
+### 1. The kitchen-shell snap (arm64)
+
+CI builds it for arm64 and amd64 on every push (see the *CI* workflow's
+artifacts). Locally, on an arm64 machine:
+
+```sh
+snapcraft pack
+```
+
+### 2. The Pi 5 image
+
+[`model/kitchen-pi5.json`](model/kitchen-pi5.json) is an Ubuntu Core 24,
+`grade: dangerous` model: the `pi` gadget and `pi-kernel` (24 tracks),
+`ubuntu-frame`, `ubuntu-frame-osk`, the gnome/mesa content snaps, and
+kitchen-shell side-loaded.
+
+```sh
+cd model
+cp sites.example.json sites.json            # edit your URLs
+printf 'WIFI_SSID=...\nWIFI_PASSWORD=...\nWIFI_COUNTRY=US\n' > wifi.env   # optional
+./build.sh --github-user kenvandine \
+           --default-site ha \
+           --timezone America/New_York \
+           --snap ../kitchen-shell_*_arm64.snap
+xzcat out/pi.img.xz | sudo dd of=/dev/sdX bs=32M status=progress conv=fsync
+```
+
+Needs `ubuntu-image` (`sudo snap install ubuntu-image --classic`) and a snap
+signing key named `my-key` (`snap create-key my-key`, registered to the
+account in the model's `authority-id`), or set `SIGN_KEY`.
+`sites.json`, `wifi.env` and `out/` are git-ignored.
+
+**First boot is hands-off.** gamepad-model preseeds its image and injects a
+connect service into the preseed tarball, but snap-preseed can't run an
+arm64 snapd on an amd64 build host. So build.sh hands first-boot setup to
+cloud-init, which Ubuntu Core accepts from the seed partition for dangerous
+models. On first boot it:
+
+1. creates the `kitchen` login (passwordless sudo, SSH keys only),
+2. sets the hostname and timezone, and joins Wi-Fi if `wifi.env` was given,
+3. runs [`model/setup-device.sh`](model/setup-device.sh) once seeding
+   finishes: it makes the `snap connect`s a side-loaded snap can't get from
+   store auto-connect (wayland to Frame, plus the gnome/mesa/theme content
+   snaps), applies `sites.json`, and restarts the shell.
+
+### Changing sites later
+
+Over SSH, either with `snap set` as above or by pushing an edited
+`sites.json`:
+
+```sh
+./model/provision.sh kitchen@<device-ip> model/sites.json ha
+```
+
+`provision.sh` runs the same `setup-device.sh`, so it also repairs any
+missing connections.
+
+## Display, keyboard and screen
+
+These belong to Ubuntu Frame, not kitchen-shell:
+
+* **Rotation, scale and resolution**: `snap set ubuntu-frame display="..."`
+  (see `snap get ubuntu-frame display` for the current layout). Touch input
+  follows the output's orientation.
+* **On-screen keyboard**: ubuntu-frame-osk pops up when a text field is
+  focused (for example the Home Assistant login). If it doesn't, check
+  `snap connections ubuntu-frame-osk`.
+* **Screen blanking**: Frame can blank the display after inactivity and wake
+  it on touch, with `snap set ubuntu-frame config="idle-timeout=600"`.
+
+## Developing
+
+```sh
+sudo apt install libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev
+cargo test
+KITCHEN_SHELL_WINDOWED=1 KITCHEN_SHELL_CONFIG=$PWD/config.json cargo run -p kitchen-shell
+```
+
+`config.json` is the normalized form the configure hook writes. To make one
+from snap-style JSON:
+
+```sh
+echo '{"sites": {"ha": {"url": "http://homeassistant.local:8123"}}}' \
+  | cargo run -q -p kitchen-config -- normalize > config.json
+```
+
+Edits to it are picked up live, like `snap set` on the device.
+
+Layout:
+
+* `config/`: `kitchen-config`, the option schema and validation (no GTK, so
+  the configure hook can run it), with unit tests
+* `shell/`: the GTK4 shell (`ui.rs`, `style.css`)
+* `snap/`: snapcraft.yaml (core24, gnome extension), `install` and
+  `configure` hooks, and `wayland-launch`, which waits for Frame's socket
+* `model/`: model assertion, image build, first-boot and SSH provisioning
+
+## License
+
+GPL-3.0-or-later

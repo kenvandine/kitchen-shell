@@ -1,0 +1,10 @@
+#!/bin/sh
+# Run as a daemon on Ubuntu Core; stay quiet on classic, where you'd test
+# with `snap set kitchen-shell daemon=true` or `snap run kitchen-shell`
+# inside a desktop session instead. Same convention as ubuntu-frame.
+set -e
+if grep -q -e snap_core= -e snapd_recovery_mode= /proc/cmdline; then
+    snapctl set daemon=true
+else
+    snapctl set daemon=false
+fi
