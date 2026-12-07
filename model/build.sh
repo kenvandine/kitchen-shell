@@ -233,10 +233,6 @@ if ssid:
 runcmd.append(["systemd-run", "--unit=kitchen-setup", "/bin/sh"] + args)
 
 cfg = {
-    # On Ubuntu Core, snapd only lets cloud-init run when a datasource is
-    # named; NoCloud with no seed falls through to None, which is enough
-    # for this (system) config to apply.
-    "datasource_list": ["NoCloud", "None"],
     "hostname": hostname,
     "timezone": tz,
     "users": [{
@@ -251,8 +247,23 @@ cfg = {
     "write_files": files,
     "runcmd": runcmd,
 }
-print("#cloud-config")
-print(json.dumps(cfg, indent=2))
+# The config travels as NoCloud user-data embedded in a cloud.cfg.d file.
+# Plain system config isn't enough: with no datasource found, cloud-init's
+# ds-identify disables cloud-init altogether (notfound=disabled), and None
+# doesn't count. ds-identify accepts NoCloud when the config names it and
+# carries user-data and meta-data. A fresh instance-id per build makes a
+# reflashed device run first boot again.
+import time
+seed = {
+    "datasource_list": ["NoCloud", "None"],
+    "datasource": {"NoCloud": {
+        "meta-data": {"instance-id": "kitchen-%d" % time.time(),
+                      "local-hostname": hostname},
+        "user-data": "#cloud-config\n" + json.dumps(cfg, indent=2) + "\n",
+    }},
+}
+print("# Kitchen appliance first boot, from model/build.sh")
+print(json.dumps(seed, indent=2))
 PY
 echo "Running: $*"
 "$@"
