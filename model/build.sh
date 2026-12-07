@@ -208,15 +208,19 @@ sites, default_site, tz, hostname = sys.argv[1:5]
 setup = open("setup-device.sh").read()
 keys = [k for k in os.environ["KEYS"].splitlines() if k.strip()]
 
-files = [{"path": "/var/lib/kitchen-setup/setup-device.sh",
+files = [{"path": "/var/lib/cloud/kitchen-setup/setup-device.sh",
           "permissions": "0755", "content": setup}]
-args = ["/var/lib/kitchen-setup/setup-device.sh"]
+args = ["/var/lib/cloud/kitchen-setup/setup-device.sh"]
 if sites:
-    files.append({"path": "/var/lib/kitchen-setup/sites.json",
+    files.append({"path": "/var/lib/cloud/kitchen-setup/sites.json",
                   "permissions": "0644", "content": open(sites).read()})
-    args += ["/var/lib/kitchen-setup/sites.json", default_site]
+    args += ["/var/lib/cloud/kitchen-setup/sites.json", default_site]
 
-runcmd = []
+# Ubuntu Core's /etc and /var/lib are read-only apart from listed writable
+# paths, so the files go under /var/lib/cloud (writable), and the timezone
+# is set with timedatectl rather than cloud-init's timezone module, which
+# writes /etc/timezone and fails.
+runcmd = [["timedatectl", "set-timezone", tz]]
 ssid = os.environ["WIFI_SSID"]
 if ssid:
     wifi = {"dhcp4": True, "optional": True,
@@ -234,7 +238,6 @@ runcmd.append(["systemd-run", "--unit=kitchen-setup", "/bin/sh"] + args)
 
 cfg = {
     "hostname": hostname,
-    "timezone": tz,
     "users": [{
         "name": "kitchen",
         "gecos": "Kitchen",
