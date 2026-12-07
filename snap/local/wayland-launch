@@ -1,0 +1,27 @@
+#!/bin/sh
+# Wait for Ubuntu Frame's Wayland socket and make it visible inside this
+# snap's private XDG_RUNTIME_DIR - the pattern from Ubuntu Frame's IoT GUI
+# examples. Frame runs as a root daemon and creates /run/user/0/wayland-0;
+# our daemon's XDG_RUNTIME_DIR is /run/user/0/snap.kitchen-shell.
+set -e
+
+if ! snapctl is-connected wayland; then
+    echo "kitchen-shell: the wayland plug is not connected." >&2
+    echo "  sudo snap connect kitchen-shell:wayland ubuntu-frame:wayland" >&2
+fi
+
+[ -n "$WAYLAND_DISPLAY" ] || WAYLAND_DISPLAY=wayland-0
+real_wayland="$(dirname "$XDG_RUNTIME_DIR")/$WAYLAND_DISPLAY"
+
+while [ ! -O "$real_wayland" ]; do
+    echo "kitchen-shell: waiting for Wayland socket $real_wayland"
+    sleep 2
+done
+
+mkdir -p "$XDG_RUNTIME_DIR" -m 700
+ln -sf "$real_wayland" "$XDG_RUNTIME_DIR/"
+[ ! -e "$real_wayland.lock" ] || ln -sf "$real_wayland.lock" "$XDG_RUNTIME_DIR/"
+export WAYLAND_DISPLAY
+unset DISPLAY
+
+exec "$@"

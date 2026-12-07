@@ -1,0 +1,22 @@
+[package]
+name = "kitchen-shell"
+description = "Touch-first launcher for homelab web UIs on a Mir kiosk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kitchen-shell"
+path = "src/main.rs"
+
+[dependencies]
+kitchen-config = { path = "../config" }
+# Same gtk-rs generation as gamepad-shell. Feature floors stay at what
+# Ubuntu 24.04 ships (GTK 4.14, libadwaita 1.5) so CI and 24.04 dev
+# machines build it too; the core26 snap stages newer versions.
+glib = "0.22"
+gio = "0.22"
+gtk4 = { version = "0.11", package = "gtk4", features = ["v4_14"] }
+libadwaita = { version = "0.9", features = ["v1_5"] }
+webkit6 = "0.6"
+serde_json = "1"

@@ -1,0 +1,17 @@
+[package]
+name = "kitchen-config"
+description = "Snap-config parsing/validation for kitchen-shell (no GTK, so the configure hook can run it)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kitchen-config"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
