@@ -333,7 +333,7 @@ impl Shell {
         if let Ok(t) = now.format(fmt) {
             self.clock.set_text(t.trim());
         }
-        if let Ok(d) = now.format("%A, %B %e") {
+        if let Ok(d) = now.format("%A, %B %-d") {
             self.date.set_text(&d.replace("  ", " "));
         }
         self.check_idle();
@@ -563,6 +563,10 @@ impl Shell {
         self.stack.add_child(&root);
 
         let failed = Rc::new(Cell::new(false));
+        // The URL whose load failed. A view whose load never committed has
+        // no history entry, so WebView::reload() is a no-op there: retries
+        // must load this URL again instead.
+        let failed_uri = Rc::new(RefCell::new(site.url.clone()));
 
         // Loading progress bar.
         web.connect_estimated_load_progress_notify(glib::clone!(
@@ -583,9 +587,11 @@ impl Shell {
             error_detail,
             #[strong]
             failed,
+            #[strong]
+            failed_uri,
             #[upgrade_or]
             false,
-            move |web, _event, _uri, err| {
+            move |web, _event, uri, err| {
                 if err.matches(webkit6::NetworkError::Cancelled)
                     || err.matches(webkit6::PolicyError::FrameLoadInterruptedByPolicyChange)
                 {
@@ -594,12 +600,14 @@ impl Shell {
                 error_detail.set_text(err.message());
                 error.set_visible(true);
                 failed.set(true);
+                *failed_uri.borrow_mut() = uri.to_string();
                 let web = web.downgrade();
                 let failed = failed.clone();
+                let failed_uri = failed_uri.clone();
                 glib::timeout_add_local_once(AUTO_RETRY, move || {
                     if let Some(web) = web.upgrade() {
                         if failed.get() {
-                            web.reload();
+                            web.load_uri(&failed_uri.borrow());
                         }
                     }
                 });
@@ -618,19 +626,12 @@ impl Shell {
                 }
             }
         ));
-        let site_url = site.url.clone();
         retry.connect_clicked(glib::clone!(
             #[weak]
             web,
-            move |_| {
-                // Reload re-requests the failed URL; fall back to the start
-                // page if the view never got anywhere.
-                if web.uri().is_some() {
-                    web.reload();
-                } else {
-                    web.load_uri(&site_url);
-                }
-            }
+            #[strong]
+            failed_uri,
+            move |_| web.load_uri(&failed_uri.borrow())
         ));
 
         // target=_blank and window.open(): keep it in the same view. A
