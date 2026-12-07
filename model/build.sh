@@ -40,7 +40,8 @@ usage: $0 [options]
 
 Signs with the snap key named by \$SIGN_KEY (default: my-key).
 Output: out/pi.img.xz (arm64), or out/kitchen-pc-quickemu.tar.xz (amd64:
-a quickemu .conf plus its qcow2 disk; needs qemu-img from qemu-utils)
+a kitchen-pc-quickemu/ folder with a README, the quickemu .conf and its
+qcow2 disk; needs qemu-img from qemu-utils)
 EOF
     exit 1
 }
@@ -55,6 +56,7 @@ abspath() {
 }
 
 KEYS=""
+KEY_SOURCES=""
 SITES=""
 DEFAULT_SITE=""
 WIFI=""
@@ -77,8 +79,16 @@ while [ "$#" -gt 0 ]; do
             echo "Fetching SSH keys for GitHub user '$2'..."
             k=$(curl -fsSL "https://github.com/$2.keys") || { echo "failed to fetch keys for $2" >&2; exit 1; }
             [ -n "$k" ] || { echo "GitHub user $2 has no SSH keys" >&2; exit 1; }
-            add_keys "$k"; shift ;;
-        --ssh-key)      [ "$#" -ge 2 ] || usage; add_keys "$(cat "$2")"; shift ;;
+            add_keys "$k"
+            KEY_SOURCES="${KEY_SOURCES}* the keys of GitHub user \`$2\` (https://github.com/$2.keys)
+"
+            shift ;;
+        --ssh-key)
+            [ "$#" -ge 2 ] || usage
+            add_keys "$(cat "$2")"
+            KEY_SOURCES="${KEY_SOURCES}* \`$(awk '{print $1, $3}' "$2" | head -n1)\` (from $(basename "$2"))
+"
+            shift ;;
         --sites)        [ "$#" -ge 2 ] || usage; SITES=$(abspath "$2"); shift ;;
         --default-site) [ "$#" -ge 2 ] || usage; DEFAULT_SITE=$2; shift ;;
         --wifi)         [ "$#" -ge 2 ] || usage; WIFI=$(abspath "$2"); shift ;;
@@ -222,15 +232,17 @@ if [ "$ARCH" = amd64 ]; then
     # without the archive inflating: Ubuntu Core expands ubuntu-data to
     # fill the disk on first boot.
     vm=kitchen-pc
-    mkdir -p "out/$vm"
-    echo "Converting $img to out/$vm/disk.qcow2 ($DISK_SIZE)..."
-    qemu-img convert -O qcow2 "$img" "out/$vm/disk.qcow2"
-    qemu-img resize -q "out/$vm/disk.qcow2" "$DISK_SIZE"
+    pkg=out/$vm-quickemu
+    rm -rf "$pkg"
+    mkdir -p "$pkg/$vm"
+    echo "Converting $img to $pkg/$vm/disk.qcow2 ($DISK_SIZE)..."
+    qemu-img convert -O qcow2 "$img" "$pkg/$vm/disk.qcow2"
+    qemu-img resize -q "$pkg/$vm/disk.qcow2" "$DISK_SIZE"
     rm -f "$img"
     # TPM off: with one, Ubuntu Core encrypts the data partitions, which
     # only slows a throwaway test VM down. Secure Boot off because the
     # image is grade: dangerous. SSH is forwarded from host port 22220.
-    cat > "out/$vm.conf" <<EOF
+    cat > "$pkg/$vm.conf" <<EOF
 #!/usr/bin/quickemu --vm
 guest_os="linux"
 disk_img="$vm/disk.qcow2"
@@ -242,13 +254,92 @@ ram="4G"
 cpu_cores="2"
 ssh_port="22220"
 EOF
-    chmod +x "out/$vm.conf"
+    chmod +x "$pkg/$vm.conf"
+
+    built=$(date -u '+%Y-%m-%d %H:%M UTC')
+    snap_name=$(basename "$SNAP_FILE")
+    if [ -n "$SITES" ]; then
+        sites_note="Sites were configured from \`$(basename "$SITES")\` at build time."
+    else
+        sites_note="No sites were configured at build time, so the shell starts empty."
+    fi
+    cat > "$pkg/README.md" <<EOF
+# Kitchen appliance test VM (amd64)
+
+Ubuntu Core 26 image of the kitchen counter appliance (model \`$MODEL\`,
+grade dangerous), packaged for [quickemu](https://github.com/quickemu-project/quickemu).
+Built $built with \`$snap_name\`.
+
+## Launch it
+
+Needs quickemu (\`sudo apt install quickemu\`, or see its README).
+From this folder:
+
+\`\`\`sh
+quickemu --vm $vm.conf
+\`\`\`
+
+A window opens with the VM's screen. The first boot takes a few minutes:
+Ubuntu Core installs itself, reboots once, then cloud-init creates the
+\`kitchen\` login and finishes setup. Ubuntu Frame then shows the kitchen
+shell full screen. $sites_note
+
+Useful variants:
+
+* \`quickemu --vm $vm.conf --display spice\`: SPICE window instead of SDL
+* \`quickemu --vm $vm.conf --display none\`: headless, SSH only
+* \`quickemu --vm $vm.conf --kill\`: stop the VM
+
+## SSH in
+
+SSH is enabled, and quickemu forwards host port 22220 to the VM's port 22:
+
+\`\`\`sh
+ssh -p 22220 kitchen@localhost
+\`\`\`
+
+The \`kitchen\` user has passwordless sudo and no password, so only
+these SSH keys can log in:
+
+${KEY_SOURCES}
+SSH starts answering once cloud-init has created the user. If it refuses
+at first, give first boot another minute. If you rebuild the image, the
+VM's host key changes: \`ssh-keygen -R '[localhost]:22220'\`.
+
+## Once you're in
+
+\`\`\`sh
+snap list                                       # what's installed
+snap services kitchen-shell ubuntu-frame        # both should be active
+sudo journalctl -t kitchen-setup                # first-boot setup log
+sudo snap set kitchen-shell sites.ha.name="Home Assistant" \\
+    sites.ha.url=http://homeassistant.local:8123  # add a site (applies live)
+sudo snap logs kitchen-shell -n 50              # shell log
+\`\`\`
+
+To replace the whole site list with a \`sites.json\` from your machine
+(same format as \`model/sites.example.json\` in the kitchen-shell repo):
+
+\`\`\`sh
+ssh -p 22220 kitchen@localhost 'sudo snap set kitchen-shell sites="\$(cat)"' < sites.json
+\`\`\`
+
+## What's in this folder
+
+* \`$vm.conf\`: quickemu config (UEFI, Secure Boot and TPM off, 4G RAM,
+  2 CPUs, SSH on port 22220)
+* \`$vm/disk.qcow2\`: the disk ($DISK_SIZE; Ubuntu Core grows its data
+  partition to fill it on first boot). To start over from scratch, keep a
+  copy of the original download and extract it again.
+EOF
+
     echo "Packaging out/$vm-quickemu.tar.xz..."
-    tar -C out -cJf "out/$vm-quickemu.tar.xz" "$vm.conf" "$vm"
+    tar -C out -cJf "out/$vm-quickemu.tar.xz" "$vm-quickemu"
     echo
     echo "Done: out/$vm-quickemu.tar.xz"
-    echo "Run it with:    tar -xJf $vm-quickemu.tar.xz && quickemu --vm $vm.conf"
+    echo "Run it with:    tar -xJf $vm-quickemu.tar.xz && cd $vm-quickemu && quickemu --vm $vm.conf"
     echo "Log in with:    ssh -p 22220 kitchen@localhost   (once first boot finishes)"
+    echo "See $vm-quickemu/README.md inside the archive for more."
     exit 0
 fi
 
