@@ -188,6 +188,29 @@ cloud-init first boot as the Pi, minus Wi-Fi. quickemu's virtio GPU is
 enough for Ubuntu Frame to show the shell in the VM window. SSH is on
 host port 22220.
 
+#### Built and boot-tested by CI
+
+The CI workflow's `image` job does all of the above on GitHub: it builds
+the amd64 image from that run's snap, uploads it as the
+`kitchen-pc-quickemu` artifact, then boots it under QEMU/KVM with
+[`model/ci-boot-test.sh`](model/ci-boot-test.sh) and checks the SSH login,
+seeding, setup-device.sh's connections and that Frame and kitchen-shell are
+running, with a screenshot in the `kitchen-pc-boot-test` artifact. The
+image accepts the repo owner's GitHub SSH keys (or the `github-user` input
+of a manual run), plus a throwaway CI key whose private half is discarded.
+
+It needs the model signing key as repository secrets, and skips itself
+until they exist:
+
+```sh
+gpg --homedir ~/.snap/gnupg --armor --export-secret-keys my-key \
+  | gh secret set SNAP_SIGNING_KEY -R kenvandine/kitchen-shell
+gh secret set SNAP_SIGNING_KEY_PASSPHRASE -R kenvandine/kitchen-shell   # if it has one
+```
+
+`ci-boot-test.sh` also runs locally against a build:
+`./ci-boot-test.sh out/kitchen-pc/disk.qcow2 ~/.ssh/id_ed25519`.
+
 ### Changing sites later
 
 Over SSH, either with `snap set` as above or by pushing an edited
