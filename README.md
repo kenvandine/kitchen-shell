@@ -145,7 +145,7 @@ printf 'WIFI_SSID=...\nWIFI_PASSWORD=...\nWIFI_COUNTRY=US\n' > wifi.env   # opti
 xzcat out/pi.img.xz | sudo dd of=/dev/sdX bs=32M status=progress conv=fsync
 ```
 
-Needs `ubuntu-image` (`sudo snap install ubuntu-image --classic`) and a snap
+Needs `ubuntu-image` (`sudo snap install ubuntu-image --classic`), `mtools` and `fdisk` and a snap
 signing key named `my-key` (`snap create-key my-key`, registered to the
 account in the model's `authority-id`), or set `SIGN_KEY`.
 `sites.json`, `wifi.env` and `out/` are git-ignored.
@@ -153,8 +153,9 @@ account in the model's `authority-id`), or set `SIGN_KEY`.
 **First boot is hands-off.** gamepad-model preseeds its image and injects a
 connect service into the preseed tarball, but snap-preseed can't run an
 arm64 snapd on an amd64 build host. So build.sh hands first-boot setup to
-cloud-init, which Ubuntu Core accepts from the seed partition for dangerous
-models. On first boot it:
+cloud-init: it copies the config into the image's ubuntu-seed partition
+(`data/etc/cloud/cloud.cfg.d/90-kitchen.cfg`, with mtools, so no root
+needed), which Ubuntu Core installs for dangerous models. On first boot it:
 
 1. creates the `kitchen` login (passwordless sudo, SSH keys only),
 2. sets the hostname and timezone, and joins Wi-Fi if `wifi.env` was given,

@@ -95,7 +95,7 @@ jobs:
           sudo snap install ubuntu-image --classic
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 qemu-utils ovmf socat netpbm openssh-client
+            qemu-system-x86 qemu-utils ovmf socat netpbm openssh-client mtools fdisk
           # KVM for the boot test.
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules

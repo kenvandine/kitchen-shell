@@ -11,8 +11,10 @@
 # run an arm64 snapd from an amd64 build host - so first-boot setup
 # (login user, Wi-Fi, timezone, the `snap connect`s a side-loaded snap
 # can't get from store auto-connect, and the site list) is delivered as
-# cloud-init config instead. ubuntu-image puts it on ubuntu-seed, which
-# Ubuntu Core honours for grade: dangerous models. setup-device.sh does
+# cloud-init config instead. ubuntu-image's --cloud-init is refused for
+# UC20+ models, so the config is copied (with mtools, no root needed) into
+# ubuntu-seed's data/etc/cloud/cloud.cfg.d/, which Ubuntu Core installs
+# into the running system for grade: dangerous models. setup-device.sh does
 # the snapd part and is the same script provision.sh runs over SSH.
 #
 # Copyright (C) 2026 Canonical Ltd.
@@ -125,11 +127,13 @@ case "$SNAP_FILE" in
     *) echo "warning: $SNAP_FILE doesn't look like an $ARCH snap" >&2 ;;
 esac
 
-TOOLS="snap ubuntu-image python3 xz"
+TOOLS="snap ubuntu-image python3 xz sfdisk mcopy"
 [ "$ARCH" != amd64 ] || TOOLS="$TOOLS qemu-img"
 for tool in $TOOLS; do
     case "$tool" in
         qemu-img) hint="sudo apt install qemu-utils" ;;
+        sfdisk)   hint="sudo apt install fdisk" ;;
+        mcopy)    hint="sudo apt install mtools" ;;
         *)        hint="sudo snap install ubuntu-image --classic" ;;
     esac
     command -v "$tool" >/dev/null || { echo "missing $tool ($hint)" >&2; exit 1; }
@@ -170,7 +174,7 @@ fi
 # and only lives in out/ and on the image.
 KEYS="$KEYS" WIFI_SSID="$WIFI_SSID" WIFI_PASSWORD="$WIFI_PASSWORD" \
 WIFI_COUNTRY="${WIFI_COUNTRY:-}" python3 - "$SITES" "$DEFAULT_SITE" \
-    "$TIMEZONE" "$HOSTNAME_" > out/user-data.yaml <<'PY'
+    "$TIMEZONE" "$HOSTNAME_" > out/90-kitchen.cfg <<'PY'
 import json, os, sys
 
 sites, default_site, tz, hostname = sys.argv[1:5]
@@ -202,6 +206,10 @@ if ssid:
 runcmd.append(["systemd-run", "--unit=kitchen-setup", "/bin/sh"] + args)
 
 cfg = {
+    # On Ubuntu Core, snapd only lets cloud-init run when a datasource is
+    # named; NoCloud with no seed falls through to None, which is enough
+    # for this (system) config to apply.
+    "datasource_list": ["NoCloud", "None"],
     "hostname": hostname,
     "timezone": tz,
     "users": [{
@@ -219,12 +227,30 @@ cfg = {
 print("#cloud-config")
 print(json.dumps(cfg, indent=2))
 PY
-set -- "$@" --cloud-init out/user-data.yaml
-
 echo "Running: $*"
 "$@"
 
 img=$(ls out/*.img | head -n1)
+
+# Drop the cloud-init config into ubuntu-seed: the vfat partition holding
+# systems/ (partition 1 on the Pi, 2 on pc after the BIOS boot one).
+export MTOOLS_SKIP_CHECK=1
+seed=""
+for start in $(sfdisk -J "$img" | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["partitiontable"]["partitions"]:
+    print(p["start"])'); do
+    if mdir -i "$img@@$((start * 512))" ::/systems >/dev/null 2>&1; then
+        seed="$img@@$((start * 512))"
+        break
+    fi
+done
+[ -n "$seed" ] || { echo "couldn't find ubuntu-seed in $img" >&2; exit 1; }
+for d in data data/etc data/etc/cloud data/etc/cloud/cloud.cfg.d; do
+    mmd -i "$seed" "::/$d" 2>/dev/null || true
+done
+mcopy -o -i "$seed" out/90-kitchen.cfg ::/data/etc/cloud/cloud.cfg.d/90-kitchen.cfg
+echo "Added cloud-init config to ubuntu-seed: data/etc/cloud/cloud.cfg.d/90-kitchen.cfg"
 
 if [ "$ARCH" = amd64 ]; then
     # quickemu VM: <name>.conf next to a <name>/ directory holding the disk.
