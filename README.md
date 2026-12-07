@@ -116,10 +116,11 @@ error: cannot perform the following tasks:
 
 Two steps: the snap, then the Ubuntu Core image.
 
-### 1. The kitchen-shell snap (arm64)
+### 1. The kitchen-shell snap
 
 CI builds it for arm64 and amd64 on every push (see the *CI* workflow's
-artifacts). Locally, on an arm64 machine:
+artifacts: `kitchen-shell-arm64` for the Pi, `kitchen-shell-amd64` for the
+VM). Locally, on a machine of the target architecture:
 
 ```sh
 snapcraft pack
@@ -160,6 +161,55 @@ models. On first boot it:
 3. runs [`model/setup-device.sh`](model/setup-device.sh) once seeding
    finishes: it makes the `snap connect`s a side-loaded snap can't get from
    store auto-connect (wayland to Frame), applies `sites.json`, and restarts the shell.
+
+### 3. An amd64 VM for testing (quickemu)
+
+[`model/kitchen-pc.json`](model/kitchen-pc.json) is the same model for
+amd64, with the `pc` gadget and `pc-kernel` (26 tracks) in place of the Pi
+ones. `--arch amd64` builds it and packages the disk as a
+[quickemu](https://github.com/quickemu-project/quickemu) VM:
+
+```sh
+cd model
+./build.sh --arch amd64 \
+           --github-user kenvandine \
+           --sites sites.json --default-site ha \
+           --snap ../kitchen-shell_*_amd64.snap   # the kitchen-shell-amd64 CI artifact
+tar -xJf out/kitchen-pc-quickemu.tar.xz -C ~/VMs
+cd ~/VMs && quickemu --vm kitchen-pc.conf
+ssh -p 22220 kitchen@localhost
+```
+
+Besides `ubuntu-image` it needs `qemu-img` (`sudo apt install qemu-utils`).
+The qcow2 disk is grown to 16G (`DISK_SIZE=...` to change it), and Ubuntu
+Core expands its data partition to fill it on first boot. The VM boots
+with UEFI, Secure Boot and TPM off (so no disk encryption), and the same
+cloud-init first boot as the Pi, minus Wi-Fi. quickemu's virtio GPU is
+enough for Ubuntu Frame to show the shell in the VM window. SSH is on
+host port 22220.
+
+#### Built and boot-tested by CI
+
+The CI workflow's `image` job does all of the above on GitHub: it builds
+the amd64 image from that run's snap, uploads it as the
+`kitchen-pc-quickemu` artifact, then boots it under QEMU/KVM with
+[`model/ci-boot-test.sh`](model/ci-boot-test.sh) and checks the SSH login,
+seeding, setup-device.sh's connections and that Frame and kitchen-shell are
+running, with a screenshot in the `kitchen-pc-boot-test` artifact. The
+image accepts the repo owner's GitHub SSH keys (or the `github-user` input
+of a manual run), plus a throwaway CI key whose private half is discarded.
+
+It needs the model signing key as repository secrets, and skips itself
+until they exist:
+
+```sh
+gpg --homedir ~/.snap/gnupg --armor --export-secret-keys my-key \
+  | gh secret set SNAP_SIGNING_KEY -R kenvandine/kitchen-shell
+gh secret set SNAP_SIGNING_KEY_PASSPHRASE -R kenvandine/kitchen-shell   # if it has one
+```
+
+`ci-boot-test.sh` also runs locally against a build:
+`./ci-boot-test.sh out/kitchen-pc/disk.qcow2 ~/.ssh/id_ed25519`.
 
 ### Changing sites later
 

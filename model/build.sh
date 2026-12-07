@@ -1,8 +1,11 @@
 #!/bin/sh
 #
-# Builds the kitchen counter Ubuntu Core 26 image for Raspberry Pi 5:
-# signs kitchen-pi5.json, then runs `ubuntu-image snap` with the locally
-# built kitchen-shell snap side-loaded (unasserted, seeds as revision x1).
+# Builds the kitchen counter Ubuntu Core 26 image: for the Raspberry Pi 5
+# (--arch arm64, the default, model kitchen-pi5.json) or for testing in a
+# VM (--arch amd64, model kitchen-pc.json: pc gadget and pc-kernel). Signs
+# the model, then runs `ubuntu-image snap` with the locally built
+# kitchen-shell snap side-loaded (unasserted, seeds as revision x1). The
+# amd64 build also packages the disk as a ready-to-run quickemu VM.
 #
 # Unlike gamepad-model, the image is not preseeded - snap-preseed can't
 # run an arm64 snapd from an amd64 build host - so first-boot setup
@@ -31,11 +34,13 @@ usage: $0 [options]
                        optionally WIFI_COUNTRY (default ./wifi.env if present)
   --timezone TZ        e.g. America/New_York (default: UTC)
   --hostname NAME      default: kitchen
-  --snap FILE          kitchen-shell arm64 .snap (default: newest
-                       ../kitchen-shell_*_arm64.snap)
+  --arch ARCH          arm64 (Raspberry Pi 5, default) or amd64 (quickemu VM)
+  --snap FILE          kitchen-shell .snap for ARCH (default: newest
+                       ../kitchen-shell_*_ARCH.snap)
 
 Signs with the snap key named by \$SIGN_KEY (default: my-key).
-Output: out/pi.img.xz
+Output: out/pi.img.xz (arm64), or out/kitchen-pc-quickemu.tar.xz (amd64:
+a quickemu .conf plus its qcow2 disk; needs qemu-img from qemu-utils)
 EOF
     exit 1
 }
@@ -56,6 +61,8 @@ WIFI=""
 TIMEZONE="UTC"
 HOSTNAME_="kitchen"
 SNAP_FILE=""
+ARCH="arm64"
+DISK_SIZE=${DISK_SIZE:-16G}
 SIGN_KEY=${SIGN_KEY:-my-key}
 
 add_keys() {
@@ -78,38 +85,58 @@ while [ "$#" -gt 0 ]; do
         --timezone)     [ "$#" -ge 2 ] || usage; TIMEZONE=$2; shift ;;
         --hostname)     [ "$#" -ge 2 ] || usage; HOSTNAME_=$2; shift ;;
         --snap)         [ "$#" -ge 2 ] || usage; SNAP_FILE=$(abspath "$2"); shift ;;
+        --arch)         [ "$#" -ge 2 ] || usage; ARCH=$2; shift ;;
         -h|--help)      usage ;;
         *)              echo "unknown argument: $1" >&2; usage ;;
     esac
     shift
 done
 
+case "$ARCH" in
+    arm64) MODEL=kitchen-pi5 ;;
+    amd64) MODEL=kitchen-pc ;;
+    *)     echo "unsupported --arch $ARCH (arm64 or amd64)" >&2; exit 1 ;;
+esac
+
 cd "$HERE"
 [ -n "$SITES" ] || { [ ! -f sites.json ] || SITES=$HERE/sites.json; }
 [ -n "$WIFI" ] || { [ ! -f wifi.env ] || WIFI=$HERE/wifi.env; }
 
 if [ -z "$SNAP_FILE" ]; then
-    SNAP_FILE=$(ls -t ../kitchen-shell_*_arm64.snap 2>/dev/null | head -n1 || true)
+    SNAP_FILE=$(ls -t ../kitchen-shell_*_"$ARCH".snap 2>/dev/null | head -n1 || true)
 fi
 [ -n "$SNAP_FILE" ] && [ -f "$SNAP_FILE" ] || {
-    echo "no kitchen-shell arm64 snap found - build one (snapcraft pack on an arm64 host," >&2
-    echo "or download the CI artifact) and pass --snap FILE" >&2
+    echo "no kitchen-shell $ARCH snap found - build one (snapcraft pack on an $ARCH host," >&2
+    echo "or download the kitchen-shell-$ARCH CI artifact) and pass --snap FILE" >&2
     exit 1
 }
+case "$SNAP_FILE" in
+    *_"$ARCH".snap) ;;
+    *) echo "warning: $SNAP_FILE doesn't look like an $ARCH snap" >&2 ;;
+esac
 
-for tool in snap ubuntu-image python3 xz; do
-    command -v "$tool" >/dev/null || { echo "missing $tool (sudo snap install ubuntu-image --classic)" >&2; exit 1; }
+TOOLS="snap ubuntu-image python3 xz"
+[ "$ARCH" != amd64 ] || TOOLS="$TOOLS qemu-img"
+for tool in $TOOLS; do
+    case "$tool" in
+        qemu-img) hint="sudo apt install qemu-utils" ;;
+        *)        hint="sudo snap install ubuntu-image --classic" ;;
+    esac
+    command -v "$tool" >/dev/null || { echo "missing $tool ($hint)" >&2; exit 1; }
 done
 
 mkdir -p out
+# A raw image left over from a build for the other architecture would
+# otherwise get picked up below.
+rm -f out/*.img
 
-echo "Signing model with key '$SIGN_KEY'..."
-snap sign -k "$SIGN_KEY" kitchen-pi5.json > out/kitchen-pi5.model
+echo "Signing $MODEL.json with key '$SIGN_KEY'..."
+snap sign -k "$SIGN_KEY" "$MODEL.json" > "out/$MODEL.model"
 
-set -- ubuntu-image snap out/kitchen-pi5.model --snap "$SNAP_FILE" -O out
+set -- ubuntu-image snap "out/$MODEL.model" --snap "$SNAP_FILE" -O out
 
 if [ -z "$KEYS" ]; then
-    echo "need at least one --github-user or --ssh-key: Ubuntu Core 26 on the Pi has" >&2
+    echo "need at least one --github-user or --ssh-key: Ubuntu Core 26 has" >&2
     echo "no console setup, so cloud-init's 'kitchen' user is the only way in" >&2
     exit 1
 fi
@@ -121,7 +148,9 @@ assert isinstance(d, list), "sites file must be a JSON array (see sites.example.
 PY
 fi
 WIFI_SSID="" WIFI_PASSWORD="" WIFI_COUNTRY=""
-if [ -n "$WIFI" ]; then
+if [ -n "$WIFI" ] && [ "$ARCH" = amd64 ]; then
+    echo "note: ignoring Wi-Fi settings for the amd64 VM image (it uses the VM's wired network)" >&2
+elif [ -n "$WIFI" ]; then
     # shellcheck disable=SC1090
     . "$WIFI"
 fi
@@ -186,6 +215,43 @@ echo "Running: $*"
 "$@"
 
 img=$(ls out/*.img | head -n1)
+
+if [ "$ARCH" = amd64 ]; then
+    # quickemu VM: <name>.conf next to a <name>/ directory holding the disk.
+    # qcow2 rather than the raw image so it can be grown to DISK_SIZE
+    # without the archive inflating: Ubuntu Core expands ubuntu-data to
+    # fill the disk on first boot.
+    vm=kitchen-pc
+    mkdir -p "out/$vm"
+    echo "Converting $img to out/$vm/disk.qcow2 ($DISK_SIZE)..."
+    qemu-img convert -O qcow2 "$img" "out/$vm/disk.qcow2"
+    qemu-img resize -q "out/$vm/disk.qcow2" "$DISK_SIZE"
+    rm -f "$img"
+    # TPM off: with one, Ubuntu Core encrypts the data partitions, which
+    # only slows a throwaway test VM down. Secure Boot off because the
+    # image is grade: dangerous. SSH is forwarded from host port 22220.
+    cat > "out/$vm.conf" <<EOF
+#!/usr/bin/quickemu --vm
+guest_os="linux"
+disk_img="$vm/disk.qcow2"
+disk_size="$DISK_SIZE"
+boot="efi"
+secureboot="off"
+tpm="off"
+ram="4G"
+cpu_cores="2"
+ssh_port="22220"
+EOF
+    chmod +x "out/$vm.conf"
+    echo "Packaging out/$vm-quickemu.tar.xz..."
+    tar -C out -cJf "out/$vm-quickemu.tar.xz" "$vm.conf" "$vm"
+    echo
+    echo "Done: out/$vm-quickemu.tar.xz"
+    echo "Run it with:    tar -xJf $vm-quickemu.tar.xz && quickemu --vm $vm.conf"
+    echo "Log in with:    ssh -p 22220 kitchen@localhost   (once first boot finishes)"
+    exit 0
+fi
+
 echo "Compressing $img..."
 xz -T0 -f "$img"
 echo
