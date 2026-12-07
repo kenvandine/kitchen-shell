@@ -75,6 +75,9 @@ def main():
             "    daemon: true",
             "  UaV8aeiyZzQMgUyRCwuJma4Q2IuxA99t:  # ubuntu-frame-osk",
             "    daemon: true",
+            "  system:",
+            "    journal:",
+            "      persistent: true  # logs survive reboots and can be read off the disk",
             "",
         ]
     open(path, "w").write("\n".join(out))

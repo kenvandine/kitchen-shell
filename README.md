@@ -160,6 +160,11 @@ gadget also defaults Ubuntu Frame's and the OSK's `daemon` to true: their
 install hooks leave it off when they can't confirm a Core device during
 seeding, which left the first VM at a text login.
 
+**core26 from its `cloud-init` track.** From Ubuntu Core 26 the default
+core26 (`latest`) has no cloud-init; the models take core26 from the
+`cloud-init/stable` channel, which bundles it, so the first-boot config below
+runs.
+
 **First boot is hands-off.** gamepad-model preseeds its image and injects a
 connect service into the preseed tarball, but snap-preseed can't run an
 arm64 snapd on an amd64 build host. So build.sh hands first-boot setup to

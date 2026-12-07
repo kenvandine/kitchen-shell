@@ -21,7 +21,7 @@
         {
             "name": "core26",
             "type": "base",
-            "default-channel": "latest/stable",
+            "default-channel": "cloud-init/stable",
             "id": "cUqM61hRuZAJYmIS898Ux66VY61gBbZf"
         },
         {
