@@ -262,11 +262,14 @@ seed = {
     "datasource": {"NoCloud": {
         "meta-data": {"instance-id": "kitchen-%d" % time.time(),
                       "local-hostname": hostname},
-        "user-data": "#cloud-config\n" + json.dumps(cfg, indent=2) + "\n",
+        # ensure_ascii=False: an emoji site icon would otherwise become a
+        # JSON surrogate pair (\\ud83c\\udfe0), which cloud-init's YAML
+        # loader keeps as two lone surrogates and write_files can't encode.
+        "user-data": "#cloud-config\n" + json.dumps(cfg, indent=2, ensure_ascii=False) + "\n",
     }},
 }
 print("# Kitchen appliance first boot, from model/build.sh")
-print(json.dumps(seed, indent=2))
+print(json.dumps(seed, indent=2, ensure_ascii=False))
 PY
 echo "Running: $*"
 "$@"

@@ -138,6 +138,9 @@ if [ -n "${CI:-}" ] && [ -s "$OUT/screen.png" ]; then
 fi
 
 [ "$setup_ok" = 1 ] || fail "setup-device.sh didn't finish within 10 minutes"
+grep -q 'applying sites' "$OUT/state.txt" && ! grep -q 'WARNING' "$OUT/state.txt" \
+    || [ -n "${NO_SITES:-}" ] || fail "setup-device.sh didn't apply the sites (set NO_SITES=1 for an image built without --sites)"
+grep -q '^status: done' "$OUT/state.txt" || fail "cloud-init reported errors (see state.txt)"
 grep -Eq '^wayland +kitchen-shell:wayland +ubuntu-frame:wayland' "$OUT/state.txt" \
     || fail "kitchen-shell:wayland isn't connected to Frame"
 grep -q '^kitchen-shell\.kitchen-shell .* active' "$OUT/state.txt" \
