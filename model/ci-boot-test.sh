@@ -1,0 +1,137 @@
+#!/bin/sh
+#
+# Boot the amd64 kitchen-pc image under QEMU and check first boot end to
+# end: SSH login as 'kitchen', snapd seeding, setup-device.sh's connections,
+# the kitchen-shell daemon, and a screenshot of what Frame is showing.
+#
+#   ./ci-boot-test.sh out/kitchen-pc/disk.qcow2 ~/.ssh/id_ed25519 [outdir]
+#
+# The key must be one the image was built with (--ssh-key / --github-user).
+# The disk itself is left untouched: QEMU writes to an overlay in outdir.
+# Uses KVM when /dev/kvm is usable, else (slowly) TCG. CI runs it after
+# build.sh; it works the same on a desktop with qemu-system-x86 and ovmf.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -eu
+
+[ "$#" -ge 2 ] || { echo "usage: $0 disk.qcow2 ssh-private-key [outdir]" >&2; exit 1; }
+DISK=$(realpath "$1")
+KEY=$2
+OUT=${3:-boot-test}
+PORT=${SSH_PORT:-2222}
+BOOT_TIMEOUT=${BOOT_TIMEOUT:-1200}
+OVMF_CODE=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
+OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
+
+mkdir -p "$OUT"
+OUT=$(realpath "$OUT")
+
+log() { echo "[boot-test] $*"; }
+fail() {
+    echo "::error::boot test: $*"
+    log "last serial console output:"
+    tail -n 60 "$OUT/serial.log" 2>/dev/null || true
+    screenshot fail || true
+    exit 1
+}
+
+vm() {
+    ssh -i "$KEY" -p "$PORT" -o BatchMode=yes -o ConnectTimeout=5 \
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o LogLevel=ERROR kitchen@127.0.0.1 "$@"
+}
+
+screenshot() {
+    name=$1
+    echo "screendump $OUT/$name.ppm" | socat - "UNIX-CONNECT:$OUT/monitor.sock" >/dev/null
+    sleep 2
+    [ -s "$OUT/$name.ppm" ] || return 1
+    pnmtopng "$OUT/$name.ppm" > "$OUT/$name.png" 2>/dev/null
+    rm -f "$OUT/$name.ppm"
+    log "screenshot: $OUT/$name.png"
+}
+
+cleanup() {
+    [ ! -f "$OUT/qemu.pid" ] || kill "$(cat "$OUT/qemu.pid")" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+qemu-img create -q -f qcow2 -b "$DISK" -F qcow2 "$OUT/overlay.qcow2"
+cp "$OVMF_VARS" "$OUT/vars.fd"
+
+accel=tcg
+cpu=max
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    accel=kvm
+    cpu=host
+fi
+log "booting with $accel"
+
+# Same shape as quickemu's VM: UEFI, no Secure Boot, no TPM, virtio GPU.
+qemu-system-x86_64 \
+    -machine q35,accel=$accel -cpu $cpu -m 4096 -smp 2 \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file="$OUT/vars.fd" \
+    -drive file="$OUT/overlay.qcow2",if=virtio,format=qcow2 \
+    -device virtio-vga -display none \
+    -netdev user,id=net0,hostfwd=tcp:127.0.0.1:"$PORT"-:22 \
+    -device virtio-net-pci,netdev=net0 \
+    -serial file:"$OUT/serial.log" \
+    -monitor unix:"$OUT/monitor.sock",server,nowait \
+    -pidfile "$OUT/qemu.pid" -daemonize
+
+# Install mode, a reboot into run mode, then cloud-init creates the user.
+log "waiting up to ${BOOT_TIMEOUT}s for SSH"
+start=$(date +%s)
+until vm true 2>/dev/null; do
+    kill -0 "$(cat "$OUT/qemu.pid")" 2>/dev/null || fail "QEMU exited"
+    [ $(( $(date +%s) - start )) -lt "$BOOT_TIMEOUT" ] || fail "no SSH login after ${BOOT_TIMEOUT}s"
+    sleep 10
+done
+log "SSH login as kitchen works after $(( $(date +%s) - start ))s"
+echo "::notice::boot test: SSH login as kitchen works after $(( $(date +%s) - start ))s"
+
+vm 'sudo snap wait system seed.loaded' || fail "seeding didn't finish"
+log "seeded"
+
+# setup-device.sh runs detached from cloud-init; it logs "done" at the end.
+log "waiting for setup-device.sh"
+n=0
+until vm 'sudo journalctl -t kitchen-setup -o cat' 2>/dev/null | grep -qx 'done'; do
+    n=$((n + 1))
+    [ "$n" -lt 60 ] || fail "setup-device.sh didn't finish within 10 minutes"
+    sleep 10
+done
+
+vm 'snap list; echo; snap connections kitchen-shell; echo;
+    snap connections ubuntu-frame-osk; echo; snap services;
+    echo; sudo journalctl -t kitchen-setup -o cat;
+    echo; sudo snap get kitchen-shell sites 2>/dev/null | head -n 20' \
+    | tee "$OUT/state.txt"
+
+vm 'snap connections kitchen-shell' | grep -q '^wayland .*ubuntu-frame:wayland' \
+    || fail "kitchen-shell:wayland isn't connected to Frame"
+vm 'snap services kitchen-shell' | grep -q ' active' \
+    || fail "the kitchen-shell daemon isn't running"
+vm 'snap services ubuntu-frame' | grep -q ' active' \
+    || fail "ubuntu-frame isn't running"
+
+# Give WebKit a moment to paint, then look at the screen.
+sleep 45
+vm 'sudo journalctl -n 80 -o cat -u snap.kitchen-shell.kitchen-shell.service' \
+    > "$OUT/kitchen-shell.log" || true
+vm 'sudo journalctl -n 80 -o cat -u snap.ubuntu-frame.daemon.service' \
+    > "$OUT/ubuntu-frame.log" || true
+screenshot screen || fail "couldn't take a screenshot"
+# Also into the log, so it can be checked without downloading artifacts:
+# base64 of the PNG between the markers.
+if [ -n "${CI:-}" ]; then
+    echo "----- BEGIN screen.png base64 -----"
+    base64 -w 0 "$OUT/screen.png"; echo
+    echo "----- END screen.png base64 -----"
+fi
+
+echo "::notice::boot test: first boot OK (SSH, seeding, setup-device.sh, Frame + kitchen-shell running)"
+log "passed"

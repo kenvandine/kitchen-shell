@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      github-user:
+        description: GitHub user whose SSH keys the image's 'kitchen' login accepts
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -51,3 +56,100 @@ jobs:
           path: ${{ steps.snapcraft.outputs.snap }}
           if-no-files-found: error
           retention-days: 30
+
+  # amd64 Ubuntu Core image for quickemu, built from the snap above, then
+  # booted under QEMU/KVM to check first boot: SSH login, seeding, the
+  # setup-device.sh connections, and a screenshot of Frame showing the
+  # shell. Needs the model signing key as repo secrets (see README), so it
+  # skips itself on forks and before they're set.
+  image:
+    needs: snap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SNAP_SIGNING_KEY: ${{ secrets.SNAP_SIGNING_KEY }}
+      SNAP_SIGNING_KEY_PASSPHRASE: ${{ secrets.SNAP_SIGNING_KEY_PASSPHRASE }}
+      KEYS_USER: ${{ inputs.github-user || github.repository_owner }}
+    steps:
+      - name: Check for the signing key
+        id: key
+        run: |
+          if [ -n "$SNAP_SIGNING_KEY" ]; then
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No SNAP_SIGNING_KEY secret, so no image build (see README: amd64 VM)"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.have == 'true'
+
+      - uses: actions/download-artifact@v4
+        if: steps.key.outputs.have == 'true'
+        with:
+          name: kitchen-shell-amd64
+          path: snap-artifact
+
+      - name: Install ubuntu-image, QEMU and OVMF
+        if: steps.key.outputs.have == 'true'
+        run: |
+          sudo snap install ubuntu-image --classic
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils ovmf socat netpbm openssh-client
+          # KVM for the boot test.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Import the signing key
+        if: steps.key.outputs.have == 'true'
+        run: |
+          home="$HOME/.snap/gnupg"
+          mkdir -p -m 0700 "$home"
+          echo "allow-preset-passphrase" > "$home/gpg-agent.conf"
+          printf '%s\n' "$SNAP_SIGNING_KEY" | gpg --homedir "$home" --batch --import
+          if [ -n "$SNAP_SIGNING_KEY_PASSPHRASE" ]; then
+            gpgconf --homedir "$home" --launch gpg-agent
+            for grip in $(gpg --homedir "$home" --with-keygrip --with-colons \
+                            --list-secret-keys | awk -F: '/^grp/ {print $10}'); do
+              printf '%s' "$SNAP_SIGNING_KEY_PASSPHRASE" \
+                | /usr/lib/gnupg/gpg-preset-passphrase --homedir "$home" --preset "$grip"
+            done
+          fi
+          snap keys
+
+      - name: Build the image
+        if: steps.key.outputs.have == 'true'
+        run: |
+          # A throwaway key for the boot test below; its private half
+          # never leaves this job.
+          ssh-keygen -q -t ed25519 -N '' -C ci-boot-test -f "$RUNNER_TEMP/ci_key"
+          cd model
+          ./build.sh --arch amd64 \
+                     --github-user "$KEYS_USER" \
+                     --ssh-key "$RUNNER_TEMP/ci_key.pub" \
+                     --sites sites.example.json \
+                     --snap "$(ls "$GITHUB_WORKSPACE"/snap-artifact/*.snap | head -n1)"
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.have == 'true'
+        with:
+          name: kitchen-pc-quickemu
+          path: model/out/kitchen-pc-quickemu.tar.xz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Boot test
+        if: steps.key.outputs.have == 'true'
+        run: model/ci-boot-test.sh model/out/kitchen-pc/disk.qcow2 "$RUNNER_TEMP/ci_key" boot-test
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.key.outputs.have == 'true'
+        with:
+          name: kitchen-pc-boot-test
+          path: boot-test/
+          if-no-files-found: ignore
+          retention-days: 14
