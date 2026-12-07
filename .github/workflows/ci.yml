@@ -144,7 +144,7 @@ jobs:
 
       - name: Boot test
         if: steps.key.outputs.have == 'true'
-        run: model/ci-boot-test.sh model/out/kitchen-pc/disk.qcow2 "$RUNNER_TEMP/ci_key" boot-test
+        run: model/ci-boot-test.sh model/out/kitchen-pc-quickemu/kitchen-pc/disk.qcow2 "$RUNNER_TEMP/ci_key" boot-test
 
       - uses: actions/upload-artifact@v4
         if: always() && steps.key.outputs.have == 'true'

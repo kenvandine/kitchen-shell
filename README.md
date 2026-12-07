@@ -176,11 +176,12 @@ cd model
            --sites sites.json --default-site ha \
            --snap ../kitchen-shell_*_amd64.snap   # the kitchen-shell-amd64 CI artifact
 tar -xJf out/kitchen-pc-quickemu.tar.xz -C ~/VMs
-cd ~/VMs && quickemu --vm kitchen-pc.conf
+cd ~/VMs/kitchen-pc-quickemu && quickemu --vm kitchen-pc.conf
 ssh -p 22220 kitchen@localhost
 ```
 
-Besides `ubuntu-image` it needs `qemu-img` (`sudo apt install qemu-utils`).
+The archive unpacks to a `kitchen-pc-quickemu/` folder with its own
+README.md on launching the VM and logging in. Besides `ubuntu-image` it needs `qemu-img` (`sudo apt install qemu-utils`).
 The qcow2 disk is grown to 16G (`DISK_SIZE=...` to change it), and Ubuntu
 Core expands its data partition to fill it on first boot. The VM boots
 with UEFI, Secure Boot and TPM off (so no disk encryption), and the same
@@ -209,7 +210,7 @@ gh secret set SNAP_SIGNING_KEY_PASSPHRASE -R kenvandine/kitchen-shell   # if it 
 ```
 
 `ci-boot-test.sh` also runs locally against a build:
-`./ci-boot-test.sh out/kitchen-pc/disk.qcow2 ~/.ssh/id_ed25519`.
+`./ci-boot-test.sh out/kitchen-pc-quickemu/kitchen-pc/disk.qcow2 ~/.ssh/id_ed25519`.
 
 ### Changing sites later
 

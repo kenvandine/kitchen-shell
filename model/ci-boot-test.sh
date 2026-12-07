@@ -4,7 +4,7 @@
 # end: SSH login as 'kitchen', snapd seeding, setup-device.sh's connections,
 # the kitchen-shell daemon, and a screenshot of what Frame is showing.
 #
-#   ./ci-boot-test.sh out/kitchen-pc/disk.qcow2 ~/.ssh/id_ed25519 [outdir]
+#   ./ci-boot-test.sh out/kitchen-pc-quickemu/kitchen-pc/disk.qcow2 ~/.ssh/id_ed25519 [outdir]
 #
 # The key must be one the image was built with (--ssh-key / --github-user).
 # The disk itself is left untouched: QEMU writes to an overlay in outdir.
