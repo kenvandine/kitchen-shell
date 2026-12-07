@@ -33,7 +33,11 @@ fail() {
     echo "::error::boot test: $*"
     log "last serial console output:"
     tail -n 60 "$OUT/serial.log" 2>/dev/null || true
-    screenshot fail || true
+    if screenshot fail && [ -n "${CI:-}" ]; then
+        echo "----- BEGIN fail.png base64 -----"
+        base64 -w 0 "$OUT/fail.png"; echo
+        echo "----- END fail.png base64 -----"
+    fi
     exit 1
 }
 

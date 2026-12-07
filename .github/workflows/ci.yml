@@ -150,6 +150,10 @@ jobs:
         if: always() && steps.key.outputs.have == 'true'
         with:
           name: kitchen-pc-boot-test
-          path: boot-test/
+          # Not the overlay disk: it's over a gigabyte.
+          path: |
+            boot-test/*.png
+            boot-test/*.txt
+            boot-test/*.log
           if-no-files-found: ignore
           retention-days: 14
