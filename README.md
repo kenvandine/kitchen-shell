@@ -145,10 +145,17 @@ printf 'WIFI_SSID=...\nWIFI_PASSWORD=...\nWIFI_COUNTRY=US\n' > wifi.env   # opti
 xzcat out/pi.img.xz | sudo dd of=/dev/sdX bs=32M status=progress conv=fsync
 ```
 
-Needs `ubuntu-image` (`sudo snap install ubuntu-image --classic`), `mtools` and `fdisk` and a snap
+Needs `ubuntu-image` (`sudo snap install ubuntu-image --classic`), `mtools`, `fdisk` and `squashfs-tools` and a snap
 signing key named `my-key` (`snap create-key my-key`, registered to the
 account in the model's `authority-id`), or set `SIGN_KEY`.
 `sites.json`, `wifi.env` and `out/` are git-ignored.
+
+**Bigger ubuntu-seed.** The store `pi` and `pc` gadgets give ubuntu-seed
+1200M, which this seed overflows (kitchen-shell stages GTK, WebKit,
+GStreamer and Mesa; Frame adds core24 and mesa-2404). build.sh downloads
+the gadget from the model's channel, sets its seed to 3G with
+[`model/resize-seed.py`](model/resize-seed.py) and side-loads it
+(`--seed-size` to change, `0` to use the store gadget as is).
 
 **First boot is hands-off.** gamepad-model preseeds its image and injects a
 connect service into the preseed tarball, but snap-preseed can't run an

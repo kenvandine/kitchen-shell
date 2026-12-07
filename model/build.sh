@@ -37,6 +37,8 @@ usage: $0 [options]
   --timezone TZ        e.g. America/New_York (default: UTC)
   --hostname NAME      default: kitchen
   --arch ARCH          arm64 (Raspberry Pi 5, default) or amd64 (quickemu VM)
+  --seed-size SIZE     ubuntu-seed partition size (default 3G; the store
+                       gadget's 1200M is too small); 0 keeps the gadget as is
   --snap FILE          kitchen-shell .snap for ARCH (default: newest
                        ../kitchen-shell_*_ARCH.snap)
 
@@ -67,6 +69,7 @@ HOSTNAME_="kitchen"
 SNAP_FILE=""
 ARCH="arm64"
 DISK_SIZE=${DISK_SIZE:-16G}
+SEED_SIZE=3G
 SIGN_KEY=${SIGN_KEY:-my-key}
 
 add_keys() {
@@ -98,6 +101,7 @@ while [ "$#" -gt 0 ]; do
         --hostname)     [ "$#" -ge 2 ] || usage; HOSTNAME_=$2; shift ;;
         --snap)         [ "$#" -ge 2 ] || usage; SNAP_FILE=$(abspath "$2"); shift ;;
         --arch)         [ "$#" -ge 2 ] || usage; ARCH=$2; shift ;;
+        --seed-size)    [ "$#" -ge 2 ] || usage; SEED_SIZE=$2; shift ;;
         -h|--help)      usage ;;
         *)              echo "unknown argument: $1" >&2; usage ;;
     esac
@@ -105,8 +109,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$ARCH" in
-    arm64) MODEL=kitchen-pi5 ;;
-    amd64) MODEL=kitchen-pc ;;
+    arm64) MODEL=kitchen-pi5; GADGET=pi ;;
+    amd64) MODEL=kitchen-pc;  GADGET=pc ;;
     *)     echo "unsupported --arch $ARCH (arm64 or amd64)" >&2; exit 1 ;;
 esac
 
@@ -128,11 +132,13 @@ case "$SNAP_FILE" in
 esac
 
 TOOLS="snap ubuntu-image python3 xz sfdisk mcopy"
+[ "$SEED_SIZE" = 0 ] || TOOLS="$TOOLS unsquashfs"
 [ "$ARCH" != amd64 ] || TOOLS="$TOOLS qemu-img"
 for tool in $TOOLS; do
     case "$tool" in
         qemu-img) hint="sudo apt install qemu-utils" ;;
         sfdisk)   hint="sudo apt install fdisk" ;;
+        unsquashfs) hint="sudo apt install squashfs-tools" ;;
         mcopy)    hint="sudo apt install mtools" ;;
         *)        hint="sudo snap install ubuntu-image --classic" ;;
     esac
@@ -148,6 +154,27 @@ echo "Signing $MODEL.json with key '$SIGN_KEY'..."
 snap sign -k "$SIGN_KEY" "$MODEL.json" > "out/$MODEL.model"
 
 set -- ubuntu-image snap "out/$MODEL.model" --snap "$SNAP_FILE" -O out
+
+# The store gadgets' ubuntu-seed (1200M) is too small for this seed:
+# kitchen-shell stages GTK, WebKit, GStreamer and Mesa, and Frame brings
+# core24 and mesa-2404 alongside core26. So repack the gadget with a
+# bigger ubuntu-seed (resize-seed.py) and side-load it, which grade:
+# dangerous allows.
+if [ "$SEED_SIZE" != 0 ]; then
+    channel=$(python3 -c '
+import json, sys
+m = json.load(open(sys.argv[1]))
+print(next(s["default-channel"] for s in m["snaps"] if s["type"] == "gadget"))' "$MODEL.json")
+    echo "Repacking the $GADGET gadget ($channel) with a $SEED_SIZE ubuntu-seed..."
+    rm -rf out/gadget
+    mkdir -p out/gadget
+    (cd out/gadget && snap download --channel="$channel" --basename=store "$GADGET" >/dev/null)
+    unsquashfs -q -n -d out/gadget/root out/gadget/store.snap
+    python3 resize-seed.py out/gadget/root/meta/gadget.yaml "$SEED_SIZE"
+    snap pack out/gadget/root out/gadget >/dev/null
+    gadget_snap=$(ls out/gadget/"$GADGET"_*.snap | head -n1)
+    set -- "$@" --snap "$gadget_snap"
+fi
 
 if [ -z "$KEYS" ]; then
     echo "need at least one --github-user or --ssh-key: Ubuntu Core 26 has" >&2
