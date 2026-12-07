@@ -155,7 +155,10 @@ account in the model's `authority-id`), or set `SIGN_KEY`.
 GStreamer and Mesa; Frame adds core24 and mesa-2404). build.sh downloads
 the gadget from the model's channel, sets its seed to 3G with
 [`model/resize-seed.py`](model/resize-seed.py) and side-loads it
-(`--seed-size` to change, `0` to use the store gadget as is).
+(`--seed-size` to change, `0` to use the store gadget as is). The repacked
+gadget also defaults Ubuntu Frame's and the OSK's `daemon` to true: their
+install hooks leave it off when they can't confirm a Core device during
+seeding, which left the first VM at a text login.
 
 **First boot is hands-off.** gamepad-model preseeds its image and injects a
 connect service into the preseed tarball, but snap-preseed can't run an

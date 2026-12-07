@@ -58,6 +58,18 @@ if [ -n "$SITES" ] && [ -f "$SITES" ]; then
     fi
 fi
 
+# Frame's and the OSK's install hooks only turn their daemons on when
+# `snapctl model` reports a Core device, which can fail while seeding a
+# side-loaded image (it did on the first kitchen-pc boot: daemon=false,
+# VT login instead of Frame). The image's gadget sets them as defaults
+# too; this makes sure either way.
+for s in ubuntu-frame ubuntu-frame-osk; do
+    if [ "$(snap get "$s" daemon 2>/dev/null)" != true ]; then
+        snap set "$s" daemon=true && log "enabled the $s daemon" \
+            || log "WARNING: could not enable the $s daemon"
+    fi
+done
+
 # Restart so the daemon picks up interfaces connected after it started.
 snap restart kitchen-shell
 log "done"

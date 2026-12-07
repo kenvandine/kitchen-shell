@@ -2,6 +2,8 @@
 #
 # resize-seed.py GADGET_YAML SIZE
 #
+# (Also adds gadget defaults enabling Frame's daemons; see the end.)
+#
 # Set the size of the gadget's ubuntu-seed (the structure with role
 # system-seed), for build.sh: the store gadgets' 1200M seed is too small
 # for this appliance's snaps. Edits the text rather than round-tripping it
@@ -57,6 +59,24 @@ def main():
 
     if not seen_seed:
         sys.exit(f"no system-seed structure in {path}")
+
+    # Turn on Ubuntu Frame's and the OSK's daemons from first boot. Their
+    # install hooks only do it when `snapctl model` says this is Core, and
+    # that fails while seeding this image. Only when the gadget has no
+    # defaults of its own; setup-device.sh sets them on first boot anyway.
+    if not any(re.match(r"defaults:", line) for line in out):
+        while out and not out[-1].strip():
+            out.pop()
+        out += [
+            "",
+            "# added by kitchen-shell's model/resize-seed.py",
+            "defaults:",
+            "  BPZbvWzvoMTrpec4goCXlckLe2IhfthK:  # ubuntu-frame",
+            "    daemon: true",
+            "  UaV8aeiyZzQMgUyRCwuJma4Q2IuxA99t:  # ubuntu-frame-osk",
+            "    daemon: true",
+            "",
+        ]
     open(path, "w").write("\n".join(out))
 
 
