@@ -43,6 +43,12 @@ layout:
     bind: $SNAP/usr/share/fontconfig
   /usr/share/fonts:
     bind: $SNAP/usr/share/fonts
+  # Keymaps: Core's base has none, and without them GTK can't build Frame's
+  # keymap and kitchen-shell crashes at start. 26.04's xkb-data keeps them
+  # here, with /usr/share/X11/xkb only a symlink to it; XKB_CONFIG_ROOT
+  # below points libxkbcommon at the staged copy too.
+  /usr/share/xkeyboard-config-2:
+    bind: $SNAP/usr/share/xkeyboard-config-2
 
 apps:
   kitchen-shell:
@@ -74,6 +80,7 @@ apps:
       GIO_MODULE_DIR: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/gio/modules
       GDK_PIXBUF_MODULE_FILE: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/gdk-pixbuf-2.0/2.10.0/loaders.cache
       FONTCONFIG_PATH: $SNAP/etc/fonts
+      XKB_CONFIG_ROOT: $SNAP/usr/share/xkeyboard-config-2
       # Mesa / GLVND look for their drivers and vendor files at host paths
       # by default - the same three overrides gamepad-shell needed.
       __EGL_VENDOR_LIBRARY_DIRS: $SNAP/usr/share/glvnd/egl_vendor.d
@@ -113,6 +120,7 @@ parts:
       - adwaita-icon-theme
       - hicolor-icon-theme
       - fontconfig-config
+      - xkb-data
       - fonts-ubuntu
       # Emoji are the easiest site icons; without a colour emoji font
       # they'd render as empty boxes on Core, which ships no fonts.

@@ -11,8 +11,10 @@
 # run an arm64 snapd from an amd64 build host - so first-boot setup
 # (login user, Wi-Fi, timezone, the `snap connect`s a side-loaded snap
 # can't get from store auto-connect, and the site list) is delivered as
-# cloud-init config instead. ubuntu-image puts it on ubuntu-seed, which
-# Ubuntu Core honours for grade: dangerous models. setup-device.sh does
+# cloud-init config instead. ubuntu-image's --cloud-init is refused for
+# UC20+ models, so the config is copied (with mtools, no root needed) into
+# ubuntu-seed's data/etc/cloud/cloud.cfg.d/, which Ubuntu Core installs
+# into the running system for grade: dangerous models. setup-device.sh does
 # the snapd part and is the same script provision.sh runs over SSH.
 #
 # Copyright (C) 2026 Canonical Ltd.
@@ -35,6 +37,8 @@ usage: $0 [options]
   --timezone TZ        e.g. America/New_York (default: UTC)
   --hostname NAME      default: kitchen
   --arch ARCH          arm64 (Raspberry Pi 5, default) or amd64 (quickemu VM)
+  --seed-size SIZE     ubuntu-seed partition size (default 3G; the store
+                       gadget's 1200M is too small); 0 keeps the gadget as is
   --snap FILE          kitchen-shell .snap for ARCH (default: newest
                        ../kitchen-shell_*_ARCH.snap)
 
@@ -65,6 +69,7 @@ HOSTNAME_="kitchen"
 SNAP_FILE=""
 ARCH="arm64"
 DISK_SIZE=${DISK_SIZE:-16G}
+SEED_SIZE=3G
 SIGN_KEY=${SIGN_KEY:-my-key}
 
 add_keys() {
@@ -96,6 +101,7 @@ while [ "$#" -gt 0 ]; do
         --hostname)     [ "$#" -ge 2 ] || usage; HOSTNAME_=$2; shift ;;
         --snap)         [ "$#" -ge 2 ] || usage; SNAP_FILE=$(abspath "$2"); shift ;;
         --arch)         [ "$#" -ge 2 ] || usage; ARCH=$2; shift ;;
+        --seed-size)    [ "$#" -ge 2 ] || usage; SEED_SIZE=$2; shift ;;
         -h|--help)      usage ;;
         *)              echo "unknown argument: $1" >&2; usage ;;
     esac
@@ -103,8 +109,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$ARCH" in
-    arm64) MODEL=kitchen-pi5 ;;
-    amd64) MODEL=kitchen-pc ;;
+    arm64) MODEL=kitchen-pi5; GADGET=pi ;;
+    amd64) MODEL=kitchen-pc;  GADGET=pc ;;
     *)     echo "unsupported --arch $ARCH (arm64 or amd64)" >&2; exit 1 ;;
 esac
 
@@ -125,11 +131,15 @@ case "$SNAP_FILE" in
     *) echo "warning: $SNAP_FILE doesn't look like an $ARCH snap" >&2 ;;
 esac
 
-TOOLS="snap ubuntu-image python3 xz"
+TOOLS="snap ubuntu-image python3 xz sfdisk mcopy"
+[ "$SEED_SIZE" = 0 ] || TOOLS="$TOOLS unsquashfs"
 [ "$ARCH" != amd64 ] || TOOLS="$TOOLS qemu-img"
 for tool in $TOOLS; do
     case "$tool" in
         qemu-img) hint="sudo apt install qemu-utils" ;;
+        sfdisk)   hint="sudo apt install fdisk" ;;
+        unsquashfs) hint="sudo apt install squashfs-tools" ;;
+        mcopy)    hint="sudo apt install mtools" ;;
         *)        hint="sudo snap install ubuntu-image --classic" ;;
     esac
     command -v "$tool" >/dev/null || { echo "missing $tool ($hint)" >&2; exit 1; }
@@ -144,6 +154,27 @@ echo "Signing $MODEL.json with key '$SIGN_KEY'..."
 snap sign -k "$SIGN_KEY" "$MODEL.json" > "out/$MODEL.model"
 
 set -- ubuntu-image snap "out/$MODEL.model" --snap "$SNAP_FILE" -O out
+
+# The store gadgets' ubuntu-seed (1200M) is too small for this seed:
+# kitchen-shell stages GTK, WebKit, GStreamer and Mesa, and Frame brings
+# core24 and mesa-2404 alongside core26. So repack the gadget with a
+# bigger ubuntu-seed (resize-seed.py) and side-load it, which grade:
+# dangerous allows.
+if [ "$SEED_SIZE" != 0 ]; then
+    channel=$(python3 -c '
+import json, sys
+m = json.load(open(sys.argv[1]))
+print(next(s["default-channel"] for s in m["snaps"] if s["type"] == "gadget"))' "$MODEL.json")
+    echo "Repacking the $GADGET gadget ($channel) with a $SEED_SIZE ubuntu-seed..."
+    rm -rf out/gadget
+    mkdir -p out/gadget
+    (cd out/gadget && snap download --channel="$channel" --basename=store "$GADGET" >/dev/null)
+    unsquashfs -q -n -d out/gadget/root out/gadget/store.snap
+    python3 resize-seed.py out/gadget/root/meta/gadget.yaml "$SEED_SIZE"
+    snap pack out/gadget/root out/gadget >/dev/null
+    gadget_snap=$(ls out/gadget/"$GADGET"_*.snap | head -n1)
+    set -- "$@" --snap "$gadget_snap"
+fi
 
 if [ -z "$KEYS" ]; then
     echo "need at least one --github-user or --ssh-key: Ubuntu Core 26 has" >&2
@@ -170,22 +201,26 @@ fi
 # and only lives in out/ and on the image.
 KEYS="$KEYS" WIFI_SSID="$WIFI_SSID" WIFI_PASSWORD="$WIFI_PASSWORD" \
 WIFI_COUNTRY="${WIFI_COUNTRY:-}" python3 - "$SITES" "$DEFAULT_SITE" \
-    "$TIMEZONE" "$HOSTNAME_" > out/user-data.yaml <<'PY'
+    "$TIMEZONE" "$HOSTNAME_" > out/90-kitchen.cfg <<'PY'
 import json, os, sys
 
 sites, default_site, tz, hostname = sys.argv[1:5]
 setup = open("setup-device.sh").read()
 keys = [k for k in os.environ["KEYS"].splitlines() if k.strip()]
 
-files = [{"path": "/var/lib/kitchen-setup/setup-device.sh",
+files = [{"path": "/var/lib/cloud/kitchen-setup/setup-device.sh",
           "permissions": "0755", "content": setup}]
-args = ["/var/lib/kitchen-setup/setup-device.sh"]
+args = ["/var/lib/cloud/kitchen-setup/setup-device.sh"]
 if sites:
-    files.append({"path": "/var/lib/kitchen-setup/sites.json",
+    files.append({"path": "/var/lib/cloud/kitchen-setup/sites.json",
                   "permissions": "0644", "content": open(sites).read()})
-    args += ["/var/lib/kitchen-setup/sites.json", default_site]
+    args += ["/var/lib/cloud/kitchen-setup/sites.json", default_site]
 
-runcmd = []
+# Ubuntu Core's /etc and /var/lib are read-only apart from listed writable
+# paths, so the files go under /var/lib/cloud (writable), and the timezone
+# is set with timedatectl rather than cloud-init's timezone module, which
+# writes /etc/timezone and fails.
+runcmd = [["timedatectl", "set-timezone", tz]]
 ssid = os.environ["WIFI_SSID"]
 if ssid:
     wifi = {"dhcp4": True, "optional": True,
@@ -203,7 +238,6 @@ runcmd.append(["systemd-run", "--unit=kitchen-setup", "/bin/sh"] + args)
 
 cfg = {
     "hostname": hostname,
-    "timezone": tz,
     "users": [{
         "name": "kitchen",
         "gecos": "Kitchen",
@@ -216,15 +250,51 @@ cfg = {
     "write_files": files,
     "runcmd": runcmd,
 }
-print("#cloud-config")
-print(json.dumps(cfg, indent=2))
+# The config travels as NoCloud user-data embedded in a cloud.cfg.d file.
+# Plain system config isn't enough: with no datasource found, cloud-init's
+# ds-identify disables cloud-init altogether (notfound=disabled), and None
+# doesn't count. ds-identify accepts NoCloud when the config names it and
+# carries user-data and meta-data. A fresh instance-id per build makes a
+# reflashed device run first boot again.
+import time
+seed = {
+    "datasource_list": ["NoCloud", "None"],
+    "datasource": {"NoCloud": {
+        "meta-data": {"instance-id": "kitchen-%d" % time.time(),
+                      "local-hostname": hostname},
+        # ensure_ascii=False: an emoji site icon would otherwise become a
+        # JSON surrogate pair (\\ud83c\\udfe0), which cloud-init's YAML
+        # loader keeps as two lone surrogates and write_files can't encode.
+        "user-data": "#cloud-config\n" + json.dumps(cfg, indent=2, ensure_ascii=False) + "\n",
+    }},
+}
+print("# Kitchen appliance first boot, from model/build.sh")
+print(json.dumps(seed, indent=2, ensure_ascii=False))
 PY
-set -- "$@" --cloud-init out/user-data.yaml
-
 echo "Running: $*"
 "$@"
 
 img=$(ls out/*.img | head -n1)
+
+# Drop the cloud-init config into ubuntu-seed: the vfat partition holding
+# systems/ (partition 1 on the Pi, 2 on pc after the BIOS boot one).
+export MTOOLS_SKIP_CHECK=1
+seed=""
+for start in $(sfdisk -J "$img" | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["partitiontable"]["partitions"]:
+    print(p["start"])'); do
+    if mdir -i "$img@@$((start * 512))" ::/systems >/dev/null 2>&1; then
+        seed="$img@@$((start * 512))"
+        break
+    fi
+done
+[ -n "$seed" ] || { echo "couldn't find ubuntu-seed in $img" >&2; exit 1; }
+for d in data data/etc data/etc/cloud data/etc/cloud/cloud.cfg.d; do
+    mmd -i "$seed" "::/$d" 2>/dev/null || true
+done
+mcopy -o -i "$seed" out/90-kitchen.cfg ::/data/etc/cloud/cloud.cfg.d/90-kitchen.cfg
+echo "Added cloud-init config to ubuntu-seed: data/etc/cloud/cloud.cfg.d/90-kitchen.cfg"
 
 if [ "$ARCH" = amd64 ]; then
     # quickemu VM: <name>.conf next to a <name>/ directory holding the disk.

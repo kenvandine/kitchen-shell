@@ -33,7 +33,11 @@ fail() {
     echo "::error::boot test: $*"
     log "last serial console output:"
     tail -n 60 "$OUT/serial.log" 2>/dev/null || true
-    screenshot fail || true
+    if screenshot fail && [ -n "${CI:-}" ]; then
+        echo "----- BEGIN fail.png base64 -----"
+        base64 -w 0 "$OUT/fail.png"; echo
+        echo "----- END fail.png base64 -----"
+    fi
     exit 1
 }
 
@@ -98,40 +102,54 @@ log "seeded"
 
 # setup-device.sh runs detached from cloud-init; it logs "done" at the end.
 log "waiting for setup-device.sh"
+setup_ok=1
 n=0
 until vm 'sudo journalctl -t kitchen-setup -o cat' 2>/dev/null | grep -qx 'done'; do
     n=$((n + 1))
-    [ "$n" -lt 60 ] || fail "setup-device.sh didn't finish within 10 minutes"
+    if [ "$n" -ge 60 ]; then
+        setup_ok=0
+        break
+    fi
     sleep 10
 done
 
-vm 'snap list; echo; snap connections kitchen-shell; echo;
-    snap connections ubuntu-frame-osk; echo; snap services;
-    echo; sudo journalctl -t kitchen-setup -o cat;
-    echo; sudo snap get kitchen-shell sites 2>/dev/null | head -n 20' \
-    | tee "$OUT/state.txt"
-
-vm 'snap connections kitchen-shell' | grep -q '^wayland .*ubuntu-frame:wayland' \
-    || fail "kitchen-shell:wayland isn't connected to Frame"
-vm 'snap services kitchen-shell' | grep -q ' active' \
-    || fail "the kitchen-shell daemon isn't running"
-vm 'snap services ubuntu-frame' | grep -q ' active' \
-    || fail "ubuntu-frame isn't running"
-
-# Give WebKit a moment to paint, then look at the screen.
+# Give Frame and WebKit a moment to paint, then gather everything before
+# judging, so a failure still comes with logs and a screenshot.
 sleep 45
-vm 'sudo journalctl -n 80 -o cat -u snap.kitchen-shell.kitchen-shell.service' \
-    > "$OUT/kitchen-shell.log" || true
-vm 'sudo journalctl -n 80 -o cat -u snap.ubuntu-frame.daemon.service' \
-    > "$OUT/ubuntu-frame.log" || true
-screenshot screen || fail "couldn't take a screenshot"
+show() {
+    echo "===== $1"
+    vm "$2" 2>&1 | tee "$OUT/$3"
+}
+show "state" 'snap list; echo; snap connections kitchen-shell; echo;
+    snap connections ubuntu-frame; echo; snap connections ubuntu-frame-osk;
+    echo; snap services; echo; sudo snap get -d ubuntu-frame;
+    echo; cloud-init status --long; echo; sudo journalctl -t kitchen-setup -o cat;
+    echo; sudo snap get kitchen-shell sites 2>/dev/null | head -n 20' state.txt
+show "ubuntu-frame log" 'sudo journalctl -b -n 80 -o cat -u snap.ubuntu-frame.daemon.service' ubuntu-frame.log
+show "kitchen-shell log" 'sudo journalctl -b -n 80 -o cat -u snap.kitchen-shell.kitchen-shell.service' kitchen-shell.log
+show "drm" 'ls -l /dev/dri; cat /sys/class/drm/*/status 2>/dev/null' drm.txt
+screenshot screen || echo "::warning::couldn't take a screenshot"
 # Also into the log, so it can be checked without downloading artifacts:
 # base64 of the PNG between the markers.
-if [ -n "${CI:-}" ]; then
+if [ -n "${CI:-}" ] && [ -s "$OUT/screen.png" ]; then
     echo "----- BEGIN screen.png base64 -----"
     base64 -w 0 "$OUT/screen.png"; echo
     echo "----- END screen.png base64 -----"
 fi
+
+[ "$setup_ok" = 1 ] || fail "setup-device.sh didn't finish within 10 minutes"
+grep -q 'applying sites' "$OUT/state.txt" && ! grep -q 'WARNING' "$OUT/state.txt" \
+    || [ -n "${NO_SITES:-}" ] || fail "setup-device.sh didn't apply the sites (set NO_SITES=1 for an image built without --sites)"
+# snapd turns cloud-init off once it has run on Core, so "disabled" is a
+# normal status here; what matters is that it logged no errors.
+! grep -q '^status: error' "$OUT/state.txt" && grep -q '^errors: \[\]' "$OUT/state.txt" \
+    || fail "cloud-init reported errors (see state.txt)"
+grep -Eq '^wayland +kitchen-shell:wayland +ubuntu-frame:wayland' "$OUT/state.txt" \
+    || fail "kitchen-shell:wayland isn't connected to Frame"
+grep -q '^kitchen-shell\.kitchen-shell .* active' "$OUT/state.txt" \
+    || fail "the kitchen-shell daemon isn't running"
+grep -q '^ubuntu-frame\.daemon .* active' "$OUT/state.txt" \
+    || fail "ubuntu-frame isn't running"
 
 echo "::notice::boot test: first boot OK (SSH, seeding, setup-device.sh, Frame + kitchen-shell running)"
 log "passed"

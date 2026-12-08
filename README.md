@@ -145,16 +145,32 @@ printf 'WIFI_SSID=...\nWIFI_PASSWORD=...\nWIFI_COUNTRY=US\n' > wifi.env   # opti
 xzcat out/pi.img.xz | sudo dd of=/dev/sdX bs=32M status=progress conv=fsync
 ```
 
-Needs `ubuntu-image` (`sudo snap install ubuntu-image --classic`) and a snap
+Needs `ubuntu-image` (`sudo snap install ubuntu-image --classic`), `mtools`, `fdisk` and `squashfs-tools` and a snap
 signing key named `my-key` (`snap create-key my-key`, registered to the
 account in the model's `authority-id`), or set `SIGN_KEY`.
 `sites.json`, `wifi.env` and `out/` are git-ignored.
 
+**Bigger ubuntu-seed.** The store `pi` and `pc` gadgets give ubuntu-seed
+1200M, which this seed overflows (kitchen-shell stages GTK, WebKit,
+GStreamer and Mesa; Frame adds core24 and mesa-2404). build.sh downloads
+the gadget from the model's channel, sets its seed to 3G with
+[`model/resize-seed.py`](model/resize-seed.py) and side-loads it
+(`--seed-size` to change, `0` to use the store gadget as is). The repacked
+gadget also defaults Ubuntu Frame's and the OSK's `daemon` to true: their
+install hooks leave it off when they can't confirm a Core device during
+seeding, which left the first VM at a text login.
+
+**core26 from its `cloud-init` track.** From Ubuntu Core 26 the default
+core26 (`latest`) has no cloud-init; the models take core26 from the
+`cloud-init/stable` channel, which bundles it, so the first-boot config below
+runs.
+
 **First boot is hands-off.** gamepad-model preseeds its image and injects a
 connect service into the preseed tarball, but snap-preseed can't run an
 arm64 snapd on an amd64 build host. So build.sh hands first-boot setup to
-cloud-init, which Ubuntu Core accepts from the seed partition for dangerous
-models. On first boot it:
+cloud-init: it copies the config into the image's ubuntu-seed partition
+(`data/etc/cloud/cloud.cfg.d/90-kitchen.cfg`, with mtools, so no root
+needed), which Ubuntu Core installs for dangerous models. On first boot it:
 
 1. creates the `kitchen` login (passwordless sudo, SSH keys only),
 2. sets the hostname and timezone, and joins Wi-Fi if `wifi.env` was given,
