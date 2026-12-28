@@ -196,8 +196,8 @@ fn ignores_conversation() {
     println!("woken by {} of 48: {woken:?}", woken.len());
     // "Read the meter" is about as close to "Demeter" as English gets, and
     // does wake it for some speakers.
-    let (meter, other): (Vec<_>, Vec<_>) = woken.iter().partition(|w| w.1.contains("meter"));
-    assert!(meter.len() <= 3 && other.is_empty());
+    let meter = woken.iter().filter(|w| w.1.contains("meter")).count();
+    assert!(meter <= 3 && meter == woken.len());
 }
 
 /// What the replies cost. For judging a machine, so it only prints.
