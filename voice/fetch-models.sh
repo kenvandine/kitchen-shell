@@ -56,7 +56,7 @@ voice() {
 }
 
 unpack kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2 \
-    TBD
+    f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a
 mkdir -p "$OUT/wake-word"
 for part in encoder decoder joiner; do
     cp "$TMP"/model/$part-*-chunk-16-left-64.int8.onnx "$OUT/wake-word/$part.onnx"
@@ -64,20 +64,20 @@ done
 cp "$TMP/model/tokens.txt" "$TMP/model/bpe.model" "$OUT/wake-word/"
 
 download asr-models/silero_vad.onnx \
-    TBD
+    9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6
 cp "$TMP/file" "$OUT/silero_vad.onnx"
 
 unpack asr-models/sherpa-onnx-moonshine-base-en-quantized-2026-02-27.tar.bz2 \
-    TBD
+    43232c1d13013d37317163baec3135bd771a186a4356f28c889bab453bb0e891
 mkdir -p "$OUT/speech-to-text"
 cp "$TMP"/model/*.ort "$TMP/model/tokens.txt" "$TMP/model/LICENSE" "$OUT/speech-to-text/"
 
 voice vits-piper-en_US-ljspeech-medium.tar.bz2 \
-    TBD voice
+    3dfb4b759d8be032a4903a9538d128b0fda2a06ab1de6cbc2d93a97e2dd83dba voice
 
 if [ -n "$TEST" ]; then
     voice vits-piper-en_US-libritts_r-medium.tar.bz2 \
-        TBD test-voices
+        10dc268f3e371696d721486123e2705a9fc1faa113491979fde4d88dba1f1b1c test-voices
 fi
 
 chmod -R u=rwX,go=rX "$OUT"
