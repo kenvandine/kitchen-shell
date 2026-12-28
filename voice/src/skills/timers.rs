@@ -447,7 +447,8 @@ fn label(words: &[&str]) -> String {
                     | "need"
                     | "timer"
                     | "timers"
-                    | "time"
+                    | "time" // "time her": "timer", misheard
+                    | "her"
                     | "alarm"
                     | "called"
                     | "named"

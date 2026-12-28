@@ -152,6 +152,14 @@ fn strip_wake_word(words: &mut Vec<&str>, wake_word: &str) {
     }
 }
 
+/// Whether `word` could be what the end of the wake word was heard as.
+pub(crate) fn is_tail_of(word: &str, wake_word: &str) -> bool {
+    let word = word.trim_end_matches(',').to_lowercase();
+    let start = wake_word.len().saturating_sub(word.len());
+    let tail = wake_word.get(start..).unwrap_or(wake_word);
+    word.len() >= 2 && edit_distance(&word, tail) <= 1
+}
+
 fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -261,6 +269,16 @@ mod tests {
         // No wake word to remove after a tap on the microphone button.
         let tapped = Utterance::new("Kitchen towels.", None);
         assert_eq!(tapped.as_str(), "kitchen towels");
+    }
+
+    #[test]
+    fn leftovers_of_the_wake_word() {
+        for word in ["her", "Her", "ter", "meter"] {
+            assert!(is_tail_of(word, "demeter"), "{word:?}");
+        }
+        for word in ["add", "set", "get", "we", "how", "what's", "a", "cancel"] {
+            assert!(!is_tail_of(word, "demeter"), "{word:?}");
+        }
     }
 
     /// Asks a question about "ask", and takes "yes" for an answer.

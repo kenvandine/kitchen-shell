@@ -2,7 +2,7 @@
 //! the speaker stops, transcribe.
 
 use crate::models::Models;
-use crate::skills::Utterance;
+use crate::skills::{is_tail_of, Utterance};
 use crate::wake_word::WakeWord;
 use crate::SAMPLE_RATE;
 use kitchen_config::Voice;
@@ -28,6 +28,9 @@ const PAUSE: f32 = 0.8;
 
 /// How long someone can have been talking before it's noticed.
 const ONSET: usize = SAMPLE_RATE as usize * 2 / 5;
+
+/// How long the last part of the wake word can take, in seconds.
+const TAIL: f32 = 0.4;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Heard {
@@ -192,7 +195,12 @@ impl Listener {
         let start = tokens
             .iter()
             .zip(times)
-            .position(|(token, time)| token.starts_with([' ', '▁']) && *time > end)
+            .position(|(token, time)| {
+                let word = token.trim_start_matches([' ', '▁']);
+                // "Demeter" can come out as "the meet her".
+                let leftover = *time < end + TAIL && is_tail_of(word, &self.phrase);
+                word.len() < token.len() && *time > end && !leftover
+            })
             .unwrap_or(tokens.len());
         let start = if self.wake_word_end == 0 { 0 } else { start };
         Some(tokens[start..].concat().replace('▁', " "))

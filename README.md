@@ -128,8 +128,9 @@ sudo snap set kitchen-shell \
   voice.enabled=true
 ```
 
-Say "Demeter" or "Hey Demeter" (dih-MEE-ter, the Greek goddess of the
-harvest), or tap **Speak** on the rail, and then for example:
+Say "Hey Demeter" (dih-MEE-ter, the Greek goddess of the harvest), or tap
+**Speak** on the rail, and then for example the lines below. "Demeter" alone
+works too, but is missed more often when it's noisy.
 
 * "add eggs, bread and two cartons of milk to the shopping list"
 * "we're out of coffee"
@@ -153,7 +154,7 @@ Timers keep running if the service restarts, but a reboot loses them.
 | --- | --- | --- |
 | `shopping-list.url` | *(none)* | base URL of the app; its REST API is at `<url>/api/v1` |
 | `voice.enabled` | `false` | run the voice service |
-| `voice.wake-word` | `demeter` | any phrase of 6 letters or more; a "hey" in front is optional when you say it. Common English words are heard best: `hey kitchen` does very well, `calypso` hardly works |
+| `voice.wake-word` | `demeter` | any phrase of 6 letters or more; it is also heard with "hey" in front. Common English words are heard best: `hey kitchen` does very well, `calypso` hardly works |
 | `voice.wake-sensitivity` | `medium` | `low`, `medium` or `high`: raise it if it doesn't hear you, lower it if it wakes by itself |
 | `voice.input-device` | `auto` | ALSA device to record from |
 | `voice.output-device` | `auto` | ALSA device to speak through |

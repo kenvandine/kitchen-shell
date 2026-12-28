@@ -117,7 +117,7 @@ const PATTERNS: &[(Kind, &str)] = &[
     ),
     (
         Kind::Add,
-        r"(?:we're|were|we are|i'm|i am)(?: almost| nearly| all)? (?:out of|running low on|low on) (.+)",
+        r"(?:(?:we're|were|where|we are|i'm|i am) )?(?:(?:almost|nearly|all) )?(?:out of|running low on|low on) (.+)",
     ),
     (Kind::Add, r"(?:we|i)(?:'ve| have)? (?:ran|run) out of (.+)"),
     (Kind::Add, r"(?:buy|pick up) (.+)"),
@@ -438,6 +438,7 @@ mod tests {
             "we need to buy milk",
             "we need some more milk",
             "we're out of milk",
+            "out of milk",
             "we are running low on milk",
             "i ran out of milk",
             "buy milk",
