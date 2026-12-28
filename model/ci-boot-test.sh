@@ -124,8 +124,10 @@ show() {
 show "state" 'snap list; echo; snap connections kitchen-shell; echo;
     snap connections ubuntu-frame; echo; snap connections ubuntu-frame-osk;
     echo; snap services; echo; sudo snap get -d ubuntu-frame;
-    echo; cloud-init status --long; echo; sudo journalctl -t kitchen-setup -o cat;
+    echo; cloud-init status --long;
     echo; sudo snap get kitchen-shell sites 2>/dev/null | head -n 20' state.txt
+show "setup-device.sh log" 'sudo journalctl -t kitchen-setup -o cat' setup.txt
+show "snap warnings" 'snap warnings --all' snap-warnings.txt
 show "ubuntu-frame log" 'sudo journalctl -b -n 80 -o cat -u snap.ubuntu-frame.daemon.service' ubuntu-frame.log
 show "kitchen-shell log" 'sudo journalctl -b -n 80 -o cat -u snap.kitchen-shell.kitchen-shell.service' kitchen-shell.log
 show "drm" 'ls -l /dev/dri; cat /sys/class/drm/*/status 2>/dev/null' drm.txt
@@ -164,7 +166,9 @@ if [ -n "${CI:-}" ] && [ -s "$OUT/voice.png" ]; then
 fi
 
 [ "$setup_ok" = 1 ] || fail "setup-device.sh didn't finish within 10 minutes"
-grep -q 'applying sites' "$OUT/state.txt" && ! grep -q 'WARNING' "$OUT/state.txt" \
+# Not snapd's "WARNING: There is 1 new warning", which can follow any command.
+grep -q 'applying sites' "$OUT/setup.txt" \
+        && ! grep 'WARNING' "$OUT/setup.txt" | grep -qv "See 'snap warnings'" \
     || [ -n "${NO_SITES:-}" ] || fail "setup-device.sh didn't apply the sites (set NO_SITES=1 for an image built without --sites)"
 # snapd turns cloud-init off once it has run on Core, so "disabled" is a
 # normal status here; what matters is that it logged no errors.
