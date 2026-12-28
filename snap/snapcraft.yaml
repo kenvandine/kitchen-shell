@@ -108,6 +108,9 @@ apps:
     restart-delay: 3s
     environment: &voice-environment
       ESPEAK_DATA_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR
+      # espeak's own audio output, unused here, links to PulseAudio, which
+      # looks for its private library at a host path.
+      LD_LIBRARY_PATH: $LD_LIBRARY_PATH:$SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/pulseaudio
     plugs: &voice-plugs
       # Ubuntu Core has no sound server to go through, so the microphone
       # and speaker are used directly.
