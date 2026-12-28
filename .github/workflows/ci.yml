@@ -59,6 +59,10 @@ jobs:
           cargo test --release -p kitchen-voice -- \
             --ignored --nocapture --test-threads=1
 
+      - name: TEMPORARY compare recognizers
+        if: always()
+        run: python3 -m venv v && v/bin/pip -q install sherpa-onnx numpy && v/bin/python voice/tests/compare.py
+
   snap:
     # arm64 is the Raspberry Pi 5 target; amd64 is for VM testing.
     strategy:

@@ -122,6 +122,10 @@ fn commands_by_voice() {
                 audio.extend(silence(2.0));
                 add_noise(&mut audio, noise);
 
+                let _ = std::fs::create_dir_all("/tmp/clips");
+                let clip = format!("/tmp/clips/{}_{i}_{speaker}", -noise as i32);
+                sherpa_onnx::write(&format!("{clip}.wav"), &audio, SAMPLE_RATE);
+                std::fs::write(format!("{clip}.txt"), format!("hey kitchen {command}")).unwrap();
                 let (woke, said) = hear(&mut listener, &audio);
                 let list = FakeList::start();
                 let file = std::env::temp_dir().join("kitchen-timers-speech-test.json");
