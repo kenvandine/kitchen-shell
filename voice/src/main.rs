@@ -3,24 +3,32 @@
 //!   kitchen-voice                 run the service
 //!   kitchen-voice devices         list microphones and speakers
 //!   kitchen-voice say <text>      speak
-//!   kitchen-voice do <command>    act on a typed command
+//!   kitchen-voice do <command>    have the running service act on a command
 
-use kitchen_config::voice_ipc::{self, State, Status};
+use kitchen_config::voice_ipc::{self, Message, State, Status};
 use kitchen_config::Config;
 use kitchen_voice::audio::{self, Microphone};
 use kitchen_voice::listener::{Heard, Listener};
 use kitchen_voice::models::Models;
 use kitchen_voice::skills::shopping::Shopping;
+use kitchen_voice::skills::timers::{TimerSkill, Timers};
 use kitchen_voice::skills::{Skills, Utterance};
-use kitchen_voice::speaker::{chime, Player, Synthesizer};
+use kitchen_voice::speaker::{alarm, chime, Player, Synthesizer};
 use kitchen_voice::status::StatusServer;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 
 /// Directory, among the models, of the voice that replies.
 const VOICE: &str = "voice";
+
+/// From one alarm sound to the next: long enough in between to be heard
+/// saying "stop".
+const ALARM_EVERY: Duration = Duration::from_secs(4);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,10 +40,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("say") if !words.is_empty() => say(&words),
-        Some("do") if !words.is_empty() => read_config().map(|config| {
-            let said = Utterance::new(&words, &config.voice.wake_word);
-            println!("{}", skills(&config).respond(&said).text);
-        }),
+        Some("do") if !words.is_empty() => command(&words),
         _ => {
             eprintln!("usage: kitchen-voice [devices | say <text> | do <command>]");
             return ExitCode::from(2);
@@ -51,11 +56,15 @@ fn main() -> ExitCode {
 }
 
 /// Everything voice commands can do. New skills go here.
-fn skills(config: &Config) -> Skills {
-    Skills::new(vec![Box::new(Shopping::new(
-        config.shopping_list.url.as_deref(),
-        config.ignore_tls_errors,
-    ))])
+fn skills(config: &Config, timers: Timers) -> Skills {
+    Skills::new(vec![
+        // Before shopping, for "add five minutes to the timer".
+        Box::new(TimerSkill::new(timers)),
+        Box::new(Shopping::new(
+            config.shopping_list.url.as_deref(),
+            config.ignore_tls_errors,
+        )),
+    ])
 }
 
 fn devices() {
@@ -81,12 +90,42 @@ fn say(text: &str) -> Result<(), String> {
     audio::play(&config.voice.output_device, &sound)
 }
 
+/// Have the running service act on `text`, and print its reply.
+fn command(text: &str) -> Result<(), String> {
+    let run = || -> std::io::Result<Option<String>> {
+        let mut service = UnixStream::connect(voice_ipc::socket_path())?;
+        writeln!(service, "{} {text}", voice_ipc::DO)?;
+        let mut thinking = false;
+        for line in BufReader::new(service).lines() {
+            match serde_json::from_str(&line?)? {
+                Message::Status(s) if s.state == State::Thinking => thinking = true,
+                Message::Status(s) if s.state == State::Replying && thinking => {
+                    return Ok(Some(s.text));
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    };
+    match run() {
+        Ok(Some(reply)) => {
+            println!("{reply}");
+            Ok(())
+        }
+        Ok(None) => Err("the voice service stopped".into()),
+        Err(e) => Err(format!("can't reach the voice service: {e}")),
+    }
+}
+
 enum Event {
     Audio(Vec<f32>),
     MicrophoneLost(String),
     /// From the shell's microphone button.
     Listen,
     Cancel,
+    StopTimer(u32),
+    /// Typed rather than spoken.
+    Command(Utterance),
     ConfigChanged,
 }
 
@@ -102,7 +141,16 @@ fn run() -> Result<(), String> {
             let _ = match line {
                 voice_ipc::LISTEN => from_shell.send(Event::Listen),
                 voice_ipc::CANCEL => from_shell.send(Event::Cancel),
-                _ => Ok(()),
+                _ => match line.split_once(' ') {
+                    Some((voice_ipc::DO, said)) => {
+                        from_shell.send(Event::Command(Utterance::new(said, None)))
+                    }
+                    Some((voice_ipc::STOP_TIMER, id)) => match id.parse() {
+                        Ok(id) => from_shell.send(Event::StopTimer(id)),
+                        Err(_) => Ok(()),
+                    },
+                    _ => Ok(()),
+                },
             };
         },
     )
@@ -115,77 +163,111 @@ fn run() -> Result<(), String> {
         false => None,
     };
     let player = Player::new(&config.voice.output_device);
-    let mut skills = skills(&config);
+    // Timers outlive a restart of the service, which any change to its
+    // settings causes, but not of the device.
+    let timers = Timers::load(voice_ipc::runtime_dir().join("kitchen-timers.json"));
+    let mut skills = skills(&config, timers.clone());
     eprintln!("kitchen-voice: ready for {:?}", config.voice.wake_word);
 
     record(config.voice.input_device.clone(), events.clone());
     watch_config(config, events);
 
-    for event in &inbox {
-        let heard = match event {
-            Event::Audio(samples) => {
-                let heard = listener.hear(&samples);
-                if heard == Heard::Nothing && !listener.is_recording() {
-                    status.set(Status::new(State::Idle, ""));
+    let say = |text: &str| match synthesizer.as_ref().map(|s| s.speak(text, 0)) {
+        Some(Ok(sound)) => player.play(sound),
+        Some(Err(e)) => eprintln!("kitchen-voice: can't speak: {e}"),
+        None => {}
+    };
+    let mut last_alarm: Option<Instant> = None;
+    // Things that happened while speaking.
+    let mut waiting = VecDeque::new();
+
+    loop {
+        for name in timers.ring_due() {
+            player.play(alarm());
+            say(&format!("Your {} is done.", name.to_lowercase()));
+            last_alarm = Some(Instant::now());
+        }
+        // Quiet while someone is talking to us.
+        if timers.any_ringing()
+            && !listener.is_recording()
+            && last_alarm.is_none_or(|t| t.elapsed() >= ALARM_EVERY)
+        {
+            player.play(alarm());
+            last_alarm = Some(Instant::now());
+        }
+        status.set_timers(timers.list());
+
+        let event = match waiting.pop_front() {
+            Some(event) => event,
+            // Audio comes in all the time, but there may be no microphone.
+            None => match inbox.recv_timeout(Duration::from_millis(200)) {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            },
+        };
+        let said = match event {
+            Event::Audio(samples) => match listener.hear(&samples) {
+                Heard::Nothing => {
+                    if !listener.is_recording() {
+                        status.set(Status::new(State::Idle, ""));
+                    }
+                    None
                 }
-                heard
-            }
+                Heard::WakeWord => {
+                    status.set(Status::new(State::Listening, ""));
+                    player.play(chime());
+                    None
+                }
+                Heard::Silence => {
+                    skills.forget();
+                    None
+                }
+                Heard::Speech => listener.transcribe(),
+            },
             Event::MicrophoneLost(why) => {
                 listener.stop();
                 status.set(Status::new(State::Unavailable, why));
-                continue;
+                None
             }
             Event::Listen => {
                 listener.start();
-                Heard::WakeWord
+                status.set(Status::new(State::Listening, ""));
+                player.play(chime());
+                None
             }
             Event::Cancel => {
                 listener.stop();
                 skills.forget();
-                continue;
+                None
+            }
+            Event::StopTimer(id) => {
+                timers.stop(id);
+                None
+            }
+            Event::Command(said) => {
+                listener.stop();
+                Some(said)
             }
             // Settings reach into every part of this, so start over: exit,
             // and systemd starts us again.
             Event::ConfigChanged => return Ok(()),
         };
-        match heard {
-            Heard::Nothing => {}
-            Heard::WakeWord => {
-                status.set(Status::new(State::Listening, ""));
-                player.play(chime());
-            }
-            Heard::Silence => skills.forget(),
-            Heard::Speech => {
-                let Some(said) = listener.transcribe() else {
-                    continue;
-                };
-                status.set(Status::new(State::Thinking, said.as_str()));
-                let reply = skills.respond(&said);
-                status.set(Status::new(State::Replying, reply.text.as_str()));
-                match synthesizer.as_ref().map(|s| s.speak(&reply.text, 0)) {
-                    Some(Ok(sound)) => {
-                        player.play(sound);
-                        player.finish();
-                    }
-                    Some(Err(e)) => eprintln!("kitchen-voice: can't speak: {e}"),
-                    None => {}
-                }
-                // What came in meanwhile was mostly our own voice.
-                let mut changed = false;
-                for event in inbox.try_iter() {
-                    changed |= matches!(event, Event::ConfigChanged);
-                }
-                if changed {
-                    return Ok(());
-                }
-                if reply.expects_answer {
-                    listener.start();
-                    status.set(Status::new(State::Listening, reply.text));
-                }
-            }
+        let Some(said) = said else { continue };
+
+        status.set(Status::new(State::Thinking, said.as_str()));
+        let reply = skills.respond(&said);
+        status.set(Status::new(State::Replying, reply.text.as_str()));
+        status.set_timers(timers.list());
+        say(&reply.text);
+        player.finish();
+        // What came in meanwhile was mostly our own voice.
+        waiting.extend(inbox.try_iter().filter(|e| !matches!(e, Event::Audio(_))));
+        if reply.expects_answer {
+            listener.start();
+            status.set(Status::new(State::Listening, reply.text));
         }
     }
-    Ok(())
 }
 
 /// Send audio from the microphone, and keep trying to get it back when it's

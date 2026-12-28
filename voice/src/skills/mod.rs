@@ -1,10 +1,12 @@
 //! What voice commands can do.
 //!
 //! Each [`Skill`] looks at an utterance and either acts on it or passes. To
-//! add one (timers are next), implement the trait and list it in
+//! add one (say, unit conversions), implement the trait and list it in
 //! `main.rs`; nothing in the audio pipeline needs to change.
 
 pub mod shopping;
+pub mod timers;
+mod words;
 
 /// A transcribed command, tidied up for matching: lower case, without the
 /// wake word, polite filler or closing punctuation. Commas are kept, since
@@ -52,7 +54,8 @@ impl Reply {
 }
 
 impl Utterance {
-    pub fn new(transcript: &str, wake_word: &str) -> Self {
+    /// `wake_word`: what the transcript opens with, if the recording did.
+    pub fn new(transcript: &str, wake_word: Option<&str>) -> Self {
         let mut text = String::with_capacity(transcript.len());
         let chars: Vec<char> = transcript.to_lowercase().chars().collect();
         for (i, &c) in chars.iter().enumerate() {
@@ -75,7 +78,9 @@ impl Utterance {
             .filter(|w| !matches!(*w, "um" | "uh" | "umm" | "uhh" | "-"))
             .collect();
 
-        strip_wake_word(&mut words, wake_word);
+        if let Some(wake_word) = wake_word {
+            strip_wake_word(&mut words, wake_word);
+        }
         // Repeat, since people stack these: "okay, could you please ...".
         loop {
             let rest = [
@@ -129,33 +134,21 @@ fn strip_words<'a, 'b>(words: &'b [&'a str], prefix: &[&str]) -> Option<&'b [&'a
     matches.then(|| &words[prefix.len()..])
 }
 
-/// Recording starts a little before the wake word, so the transcript opens
-/// with it, perhaps after the tail of something else. Speech-to-text doesn't
-/// always spell it our way ("Hey, Kitchin"), so close is good enough.
+/// Remove everything up to the end of the wake word. Its last word is what
+/// gives it away: the first ones are short, and often heard as something
+/// else ("pay kitchen", "a kitchen"). Even that isn't always spelled our
+/// way, so close is good enough.
 fn strip_wake_word(words: &mut Vec<&str>, wake_word: &str) {
-    const EARLIEST_WORDS: usize = 4;
     let wake: Vec<&str> = wake_word.split_whitespace().collect();
-    let close = |heard: &[&str], wake: &[&str]| {
-        heard.iter().zip(wake).all(|(heard, wake)| {
-            let allowed = if wake.len() < 5 { 1 } else { 2 };
-            edit_distance(heard.trim_end_matches(','), wake) <= allowed
-        })
-    };
-    let found = words
-        .windows(wake.len())
-        .take(EARLIEST_WORDS)
-        .position(|heard| close(heard, &wake))
-        .map(|at| at + wake.len())
-        // Or just the end of it.
-        .or_else(|| {
-            (1..wake.len()).find_map(|cut| {
-                let rest = &wake[cut..];
-                (words.len() >= rest.len() && close(&words[..rest.len()], rest))
-                    .then_some(rest.len())
-            })
-        });
-    if let Some(end) = found {
-        words.drain(..end);
+    let Some(last) = wake.last() else { return };
+    let allowed = if last.len() < 5 { 1 } else { 2 };
+    // There can be a word or two in front from before the recording.
+    let end = words
+        .iter()
+        .take(wake.len() + 3)
+        .position(|w| edit_distance(w.trim_end_matches(','), last) <= allowed);
+    if let Some(end) = end {
+        words.drain(..=end);
     }
 }
 
@@ -190,17 +183,15 @@ impl Skills {
     }
 
     pub fn respond(&mut self, said: &Utterance) -> Reply {
-        let asking = self.asking.take();
-        if matches!(
+        let never_mind = matches!(
             said.as_str(),
             "cancel" | "never mind" | "nevermind" | "stop" | "forget it"
-        ) {
-            if let Some(i) = asking {
+        );
+        if let Some(i) = self.asking.take() {
+            if never_mind {
                 self.skills[i].forget();
+                return Reply::say("Okay.");
             }
-            return Reply::say("Okay.");
-        }
-        if let Some(i) = asking {
             if let Some(reply) = self.skills[i].answer(said) {
                 return self.track(i, reply);
             }
@@ -210,6 +201,10 @@ impl Skills {
             if let Some(reply) = self.skills[i].handle(said) {
                 return self.track(i, reply);
             }
+        }
+        // Last, since "stop" can mean a ringing timer.
+        if never_mind {
+            return Reply::say("Okay.");
         }
         Reply::say(format!("Sorry, I can't help with \"{}\".", said.as_str()))
     }
@@ -234,7 +229,7 @@ mod tests {
     use super::*;
 
     fn tidy(s: &str) -> String {
-        Utterance::new(s, "hey kitchen").as_str().to_string()
+        Utterance::new(s, Some("hey kitchen")).as_str().to_string()
     }
 
     #[test]
@@ -255,6 +250,7 @@ mod tests {
             ("Add all-purpose flour", "add all-purpose flour"),
             ("Hey Kitchen.", ""),
             ("Hey Kitchin, add milk.", "add milk"),
+            ("Pay kitchen at 3 lemons", "at 3 lemons"),
             ("...so yeah. Hey kitchen, add milk.", "add milk"),
             ("Hey kitchen, add kitchen towels.", "add kitchen towels"),
             ("Add chicken to the list.", "add chicken to the list"),
@@ -262,6 +258,9 @@ mod tests {
         ] {
             assert_eq!(tidy(said), want, "{said:?}");
         }
+        // No wake word to remove after a tap on the microphone button.
+        let tapped = Utterance::new("Kitchen towels.", None);
+        assert_eq!(tapped.as_str(), "kitchen towels");
     }
 
     /// Asks a question about "ask", and takes "yes" for an answer.
@@ -284,7 +283,7 @@ mod tests {
 
     #[test]
     fn answers_go_to_the_skill_that_asked() {
-        let say = |s: &mut Skills, t: &str| s.respond(&Utterance::new(t, "hey kitchen")).text;
+        let say = |s: &mut Skills, t: &str| s.respond(&Utterance::new(t, None)).text;
         let mut s = Skills::new(vec![Box::new(Fake(false))]);
         assert_eq!(say(&mut s, "Yes."), "Sorry, I can't help with \"yes\".");
         assert_eq!(say(&mut s, "Ask."), "Really?");

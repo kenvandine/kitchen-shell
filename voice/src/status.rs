@@ -1,7 +1,7 @@
 //! Telling the shell what's going on, and hearing back from it. See
 //! [`kitchen_config::voice_ipc`] for the protocol.
 
-use kitchen_config::voice_ipc::Status;
+use kitchen_config::voice_ipc::{Message, Status, Timer};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -13,6 +13,7 @@ pub struct StatusServer(Arc<Mutex<Shared>>);
 
 struct Shared {
     status: Status,
+    timers: Vec<Timer>,
     clients: Vec<UnixStream>,
 }
 
@@ -32,6 +33,7 @@ impl StatusServer {
         let listener = UnixListener::bind(path)?;
         let shared = Arc::new(Mutex::new(Shared {
             status,
+            timers: Vec::new(),
             clients: Vec::new(),
         }));
         let server = StatusServer(shared.clone());
@@ -45,7 +47,11 @@ impl StatusServer {
                 };
                 {
                     let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    if send(&mut client, &shared.status).is_err() {
+                    let now = [
+                        Message::Status(shared.status.clone()),
+                        Message::Timers(shared.timers.clone()),
+                    ];
+                    if now.iter().any(|m| send(&mut client, m).is_err()) {
                         continue;
                     }
                     shared.clients.push(client);
@@ -64,14 +70,28 @@ impl StatusServer {
     pub fn set(&self, status: Status) {
         let mut shared = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if shared.status != status {
-            shared.clients.retain_mut(|c| send(c, &status).is_ok());
-            shared.status = status;
+            shared.status = status.clone();
+            shared.tell_everyone(&Message::Status(status));
+        }
+    }
+
+    pub fn set_timers(&self, timers: Vec<Timer>) {
+        let mut shared = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if shared.timers != timers {
+            shared.timers = timers.clone();
+            shared.tell_everyone(&Message::Timers(timers));
         }
     }
 }
 
-fn send(client: &mut UnixStream, status: &Status) -> std::io::Result<()> {
-    let mut line = serde_json::to_string(status)?;
+impl Shared {
+    fn tell_everyone(&mut self, message: &Message) {
+        self.clients.retain_mut(|c| send(c, message).is_ok());
+    }
+}
+
+fn send(client: &mut UnixStream, message: &Message) -> std::io::Result<()> {
+    let mut line = serde_json::to_string(message)?;
     line.push('\n');
     client.write_all(line.as_bytes())
 }
@@ -95,10 +115,20 @@ mod tests {
         let mut client = UnixStream::connect(&path).unwrap();
         let mut lines = BufReader::new(client.try_clone().unwrap()).lines();
         let mut next =
-            || -> Status { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
-        assert_eq!(next(), Status::new(State::Idle, ""));
-        server.set(Status::new(State::Thinking, "add milk"));
-        assert_eq!(next(), Status::new(State::Thinking, "add milk"));
+            || -> Message { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+        assert_eq!(next(), Message::Status(Status::new(State::Idle, "")));
+        assert_eq!(next(), Message::Timers(vec![]));
+        let thinking = Status::new(State::Thinking, "add milk");
+        server.set(thinking.clone());
+        assert_eq!(next(), Message::Status(thinking));
+        let timers = vec![Timer {
+            id: 1,
+            name: "Pasta timer".into(),
+            ends_at: 5000,
+            ringing: false,
+        }];
+        server.set_timers(timers.clone());
+        assert_eq!(next(), Message::Timers(timers));
 
         client.write_all(b"listen\n").unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "listen");

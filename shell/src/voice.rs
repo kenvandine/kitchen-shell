@@ -9,7 +9,9 @@ use std::time::Duration;
 use gio::prelude::*;
 use gtk::prelude::*;
 use gtk4 as gtk;
-use kitchen_config::voice_ipc::{self, State, Status};
+use kitchen_config::voice_ipc::{self, Message, State, Status};
+
+use crate::timers::TimerPanel;
 
 /// The service might still be starting, or restarting with new settings.
 const RECONNECT: Duration = Duration::from_secs(3);
@@ -20,6 +22,7 @@ const LINGER: Duration = Duration::from_secs(4);
 pub struct VoicePanel {
     pub button: gtk::Button,
     pub banner: gtk::Revealer,
+    pub timers: Rc<TimerPanel>,
     icon: gtk::Image,
     label: gtk::Label,
     /// The task following the service, while voice control is enabled.
@@ -59,6 +62,7 @@ impl VoicePanel {
         let panel = Rc::new(VoicePanel {
             button,
             banner,
+            timers: TimerPanel::new(),
             icon,
             label,
             follower: RefCell::new(None),
@@ -66,6 +70,11 @@ impl VoicePanel {
             connection: RefCell::new(None),
             changes: Rc::new(Cell::new(0)),
         });
+        panel.timers.connect_stop(glib::clone!(
+            #[weak]
+            panel,
+            move |id| panel.send(&format!("{} {id}", voice_ipc::STOP_TIMER))
+        ));
         panel.button.connect_clicked(glib::clone!(
             #[weak]
             panel,
@@ -93,6 +102,7 @@ impl VoicePanel {
             }
             self.connection.take();
             self.banner.set_reveal_child(false);
+            self.timers.show(vec![]);
         }
     }
 
@@ -114,7 +124,8 @@ impl VoicePanel {
         *self.connection.borrow_mut() = Some(connection);
         while let Some(line) = lines.read_line_utf8_future(glib::Priority::DEFAULT).await? {
             match serde_json::from_str(&line) {
-                Ok(status) => self.show(&status),
+                Ok(Message::Status(status)) => self.show(&status),
+                Ok(Message::Timers(timers)) => self.timers.show(timers),
                 Err(e) => eprintln!("kitchen-shell: voice: {e}"),
             }
         }
@@ -122,16 +133,18 @@ impl VoicePanel {
     }
 
     fn tapped(&self) {
-        let line = match self.state.get() {
+        self.send(match self.state.get() {
             State::Listening => voice_ipc::CANCEL,
             _ => voice_ipc::LISTEN,
-        };
+        });
+    }
+
+    fn send(&self, line: &str) {
         if let Some(connection) = &*self.connection.borrow() {
-            let line = format!("{line}\n");
             // A line this short always fits in the socket's buffer.
             if let Err(e) = connection
                 .output_stream()
-                .write_all(line.as_bytes(), gio::Cancellable::NONE)
+                .write_all(format!("{line}\n").as_bytes(), gio::Cancellable::NONE)
             {
                 eprintln!("kitchen-shell: voice: {e}");
             }

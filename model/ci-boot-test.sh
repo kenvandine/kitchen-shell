@@ -154,8 +154,14 @@ sleep 5
 show "voice log" 'sudo journalctl -b -n 80 -o cat -u snap.kitchen-shell.voice.service' voice.log
 show "voice tools" 'sudo kitchen-shell.voice-control devices;
     sudo kitchen-shell.voice-control say "Voice control works." && echo spoken;
-    sudo kitchen-shell.voice-control do "add milk to the shopping list"' voice-tools.txt
+    sudo kitchen-shell.voice-control do "add milk to the shopping list";
+    sudo kitchen-shell.voice-control do "set a pasta timer for ten minutes"' voice-tools.txt
 screenshot voice || true
+if [ -n "${CI:-}" ] && [ -s "$OUT/voice.png" ]; then
+    echo "----- BEGIN voice.png base64 -----"
+    base64 -w 0 "$OUT/voice.png"; echo
+    echo "----- END voice.png base64 -----"
+fi
 
 [ "$setup_ok" = 1 ] || fail "setup-device.sh didn't finish within 10 minutes"
 grep -q 'applying sites' "$OUT/state.txt" && ! grep -q 'WARNING' "$OUT/state.txt" \
@@ -176,6 +182,8 @@ grep -q 'ready for' "$OUT/voice.log" && grep -q 'listening on' "$OUT/voice.log" 
 grep -qx 'spoken' "$OUT/voice-tools.txt" || fail "voice control can't speak"
 grep -q "can't reach the shopping list" "$OUT/voice-tools.txt" \
     || fail "voice control didn't act on a command"
+grep -q 'Pasta timer set for 10 minutes' "$OUT/voice-tools.txt" \
+    || fail "voice control didn't set a timer"
 
 echo "::notice::boot test: first boot OK (SSH, seeding, setup-device.sh, Frame + kitchen-shell + voice running)"
 log "passed"

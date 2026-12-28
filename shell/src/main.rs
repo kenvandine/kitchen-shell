@@ -16,6 +16,7 @@
 //! crate); the configure hook writes `$SNAP_DATA/config.json`, which is
 //! watched here and applied live, no restart needed.
 
+mod timers;
 mod ui;
 mod voice;
 

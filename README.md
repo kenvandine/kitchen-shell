@@ -53,7 +53,7 @@ client.
 * **Icons**: an emoji, a symbolic icon name, or an image path; if you don't
   set one, the site's favicon is used once it loads.
 * **Voice control** (optional): say "Hey Kitchen, add eggs and two cartons of
-  milk to the shopping list". Speech is processed on the device. See
+  milk to the shopping list", or "set a pasta timer for ten minutes". Speech is processed on the device. See
   [Voice control](#voice-control).
 * **Live config**: `snap set` changes are validated and applied immediately,
   with no restart and no reload of sites that didn't change.
@@ -135,10 +135,18 @@ Say "Hey Kitchen", or tap **Speak** on the rail, and then for example:
 * "what's on the shopping list?", "do we need butter?"
 * "check off the bread", "remove the eggs from the list"
 * "clear the bought items", "empty the shopping list" (asks first)
+* "set a timer for ten minutes", "set a pasta timer for an hour and a half"
+* "how much time is left?", "add five minutes to the pasta timer"
+* "cancel the pasta timer", or just "stop" when one is ringing
 
 The wake word and the command can be one sentence. What was heard and the
 reply appear at the bottom of the screen, and the reply is spoken. If a name
 fits several items it asks which one you mean, and listens for the answer.
+
+Timers are built in and need no server. Each has a countdown on the rail; tap
+it to cancel. When one goes off it sounds an alarm, and a card with a Stop
+button comes up over whatever is on screen. An alarm gives up after 5 minutes.
+Timers keep running if the service restarts, but a reboot loses them.
 
 | Option | Default | |
 | --- | --- | --- |

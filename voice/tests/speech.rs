@@ -13,7 +13,8 @@ use kitchen_voice::audio::Sound;
 use kitchen_voice::listener::{Heard, Listener};
 use kitchen_voice::models::Models;
 use kitchen_voice::skills::shopping::Shopping;
-use kitchen_voice::skills::Skills;
+use kitchen_voice::skills::timers::{TimerSkill, Timers};
+use kitchen_voice::skills::{Skills, Utterance};
 use kitchen_voice::speaker::Synthesizer;
 use kitchen_voice::SAMPLE_RATE;
 use sherpa_onnx::LinearResampler;
@@ -24,6 +25,7 @@ use std::time::Instant;
 const SPEAKERS: [i32; 6] = [0, 100, 250, 400, 600, 850];
 const NOISE_DB: [f32; 3] = [-60.0, -20.0, -10.0];
 
+/// Commands, and the list or timers they should result in.
 const COMMANDS: &[(&str, &str)] = &[
     ("Add milk to the shopping list.", "Milk"),
     (
@@ -33,6 +35,11 @@ const COMMANDS: &[(&str, &str)] = &[
     ("Put a dozen eggs on the list.", "Eggs (1 dozen)"),
     ("We're out of paper towels.", "Paper towels"),
     ("Add three lemons.", "Lemons (3)"),
+    ("Set a timer for ten minutes.", "10 minute timer"),
+    (
+        "Set a pasta timer for an hour and fifteen minutes.",
+        "Pasta timer",
+    ),
 ];
 
 fn silence(seconds: f32) -> Vec<f32> {
@@ -117,18 +124,27 @@ fn commands_by_voice() {
 
                 let (woke, said) = hear(&mut listener, &audio);
                 let list = FakeList::start();
-                let mut skills = Skills::new(vec![Box::new(Shopping::new(Some(&list.url), false))]);
+                let file = std::env::temp_dir().join("kitchen-timers-speech-test.json");
+                let _ = std::fs::remove_file(&file);
+                let timers = Timers::load(file);
+                let mut skills = Skills::new(vec![
+                    Box::new(TimerSkill::new(timers.clone())),
+                    Box::new(Shopping::new(Some(&list.url), false)),
+                ]);
                 if let Some(said) = &said {
-                    skills.respond(&kitchen_voice::skills::Utterance::new(said, "hey kitchen"));
+                    skills.respond(&Utterance::new(said, None));
                 }
-                let got = list.contents();
+                let mut got = list.contents();
+                for timer in timers.list() {
+                    got.push_str(&timer.name);
+                }
                 runs += 1;
                 woken += usize::from(woke);
                 right += usize::from(got == *want);
                 if got != *want {
                     println!(
                         "MISS noise {noise} dB, speaker {speaker}, {command:?}: \
-                         woke {woke}, heard {said:?}, list {got:?}"
+                         woke {woke}, heard {said:?}, result {got:?}"
                     );
                 }
             }

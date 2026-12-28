@@ -106,3 +106,42 @@
 .listening {
   color: @accent_color;
 }
+
+.timer-button {
+  min-width: 96px;
+  min-height: 68px;
+  padding: 6px 4px;
+  border-radius: 18px;
+  background-color: alpha(@accent_bg_color, 0.22);
+}
+
+.countdown {
+  font-size: 24px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+
+.timer-button .button-label {
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.timer-card {
+  padding: 48px 72px;
+  border-radius: 36px;
+  background-color: @dialog_bg_color;
+  color: @dialog_fg_color;
+  box-shadow: 0 8px 40px alpha(black, 0.6);
+}
+
+.timer-time {
+  font-size: 96px;
+  font-weight: 300;
+  font-feature-settings: "tnum";
+}
+
+.timer-card button {
+  min-width: 200px;
+  min-height: 72px;
+  font-size: 24px;
+}

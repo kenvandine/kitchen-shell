@@ -26,6 +26,9 @@ const LONGEST: usize = SAMPLE_RATE as usize * 15;
 /// A pause this long, in seconds, ends the command.
 const PAUSE: f32 = 0.8;
 
+/// How long someone can have been talking before it's noticed.
+const ONSET: usize = SAMPLE_RATE as usize * 2 / 5;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Heard {
     /// Nothing to act on (yet).
@@ -152,9 +155,15 @@ impl Listener {
             started.elapsed()
         );
 
-        let said = Utterance::new(&text, &self.phrase);
+        let wake_word = (self.head_start > 0).then_some(self.phrase.as_str());
+        let said = Utterance::new(&text, wake_word);
         if said.is_empty() && self.audio.len() <= LONGEST {
+            // Someone may just have started on the actual command.
+            let recent = self.audio.len().saturating_sub(ONSET);
+            let recent = self.audio.split_off(recent);
             self.start();
+            self.voice_activity.accept_waveform(&recent);
+            self.audio = recent;
             return None;
         }
         self.stop();

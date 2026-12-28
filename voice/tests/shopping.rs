@@ -20,7 +20,7 @@ impl Kitchen {
     }
 
     fn say(&mut self, said: &str) -> Reply {
-        self.skills.respond(&Utterance::new(said, "hey kitchen"))
+        self.skills.respond(&Utterance::new(said, None))
     }
 
     #[track_caller]
@@ -136,7 +136,7 @@ fn emptying_the_list_needs_a_yes() {
 fn says_when_the_list_is_out_of_reach() {
     let say = |url: Option<&str>| {
         Skills::new(vec![Box::new(Shopping::new(url, false))])
-            .respond(&Utterance::new("Add milk.", "hey kitchen"))
+            .respond(&Utterance::new("Add milk.", None))
             .text
     };
     assert_eq!(say(None), "The shopping list isn't set up yet.");

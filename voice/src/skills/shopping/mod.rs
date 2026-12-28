@@ -3,9 +3,10 @@
 mod client;
 mod command;
 
+use super::words::join;
 use super::{Reply, Skill, Utterance};
 use client::{Client, Error, Item, Outcome};
-use command::{describe, join, Command, NewItem};
+use command::{describe, Command, NewItem};
 use std::collections::VecDeque;
 
 /// More than this and nobody is still listening.

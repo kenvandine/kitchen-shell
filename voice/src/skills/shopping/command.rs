@@ -2,6 +2,7 @@
 //! into something to do. Patterns rather than a language model: instant,
 //! predictable, and easy to extend with the next phrase someone tries.
 
+use crate::skills::words::{capitalize, number};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -112,13 +113,15 @@ const PATTERNS: &[(Kind, &str)] = &[
     ),
     (
         Kind::Add,
-        r"(?:we're|we are|i'm|i am)(?: almost| nearly| all)? (?:out of|running low on|low on) (.+)",
+        r"(?:we're|were|we are|i'm|i am)(?: almost| nearly| all)? (?:out of|running low on|low on) (.+)",
     ),
     (Kind::Add, r"(?:we|i)(?:'ve| have)? (?:ran|run) out of (.+)"),
     (Kind::Add, r"(?:buy|pick up) (.+)"),
 ];
 
-const LIST: &str = r"(?:(?:the|my|our|a) )?(?:(?:shopping|grocery|groceries) )?list";
+/// "Less" and "lift" are what "list" gets heard as, after "shopping".
+const LIST: &str =
+    r"(?:(?:the|my|our|a) )?(?:(?:shopping|grocery|groceries)[ -](?:lists?|less|lift)|list)";
 
 static COMPILED: LazyLock<Vec<(Kind, Regex)>> = LazyLock::new(|| {
     PATTERNS
@@ -184,6 +187,9 @@ pub(super) fn split_items(s: &str) -> Vec<String> {
     for phrase in ONE_THING {
         s = s.replace(phrase, &phrase.replace(" and ", "\0"));
     }
+    for (a, b) in neighbours(&s) {
+        s = s.replace(&format!("{a} {b}"), &format!("{a} and {b}"));
+    }
     s.replace(',', " and ")
         .split(" and ")
         .map(|item| {
@@ -194,6 +200,31 @@ pub(super) fn split_items(s: &str) -> Vec<String> {
             item.trim().to_string()
         })
         .filter(|item| !item.is_empty() && item != "and")
+        .collect()
+}
+
+/// Said quickly, "milk, eggs and bread" gets transcribed without the comma.
+/// These are never part of the same thing when they're next to each other.
+const STAPLES: &[&str] = &[
+    "apples", "bananas", "bread", "butter", "carrots", "cheese", "coffee", "eggs", "flour",
+    "lemons", "limes", "milk", "onions", "oranges", "pasta", "potatoes", "rice", "salt", "sugar",
+    "tomatoes", "yogurt",
+];
+
+/// Pairs of adjacent words in `s` that are both staples, but for the few
+/// that do go together.
+fn neighbours(s: &str) -> Vec<(String, String)> {
+    let words: Vec<&str> = s.split(' ').collect();
+    words
+        .windows(2)
+        .filter(|w| w.iter().all(|w| STAPLES.contains(w)))
+        .filter(|w| {
+            !matches!(
+                w,
+                ["rice", "flour" | "milk" | "pasta"] | ["coffee", "milk" | "sugar"]
+            )
+        })
+        .map(|w| (w[0].to_string(), w[1].to_string()))
         .collect()
 }
 
@@ -337,77 +368,6 @@ fn new_item(s: &str) -> NewItem {
     }
 }
 
-/// A number at the start of `words`, as digits, and how many words it took.
-fn number(words: &[&str]) -> Option<(String, usize)> {
-    const SMALL: &[&str] = &[
-        "one",
-        "two",
-        "three",
-        "four",
-        "five",
-        "six",
-        "seven",
-        "eight",
-        "nine",
-        "ten",
-        "eleven",
-        "twelve",
-        "thirteen",
-        "fourteen",
-        "fifteen",
-        "sixteen",
-        "seventeen",
-        "eighteen",
-        "nineteen",
-    ];
-    const TENS: &[&str] = &[
-        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-    ];
-    let small = |w: &str| SMALL.iter().position(|s| *s == w).map(|i| i + 1);
-    let tens = |w: &str| TENS.iter().position(|s| *s == w).map(|i| (i + 2) * 10);
-
-    let first = *words.first()?;
-    let (whole, used) = match words {
-        ["half", "and", "half", ..] => return None,
-        ["a", "couple", "of", ..] => return Some(("2".into(), 3)),
-        ["a", "couple", ..] => return Some(("2".into(), 2)),
-        ["a", "few", ..] => return Some(("a few".into(), 2)),
-        ["half", "a", "dozen", ..] => return Some(("6".into(), 3)),
-        ["a", "half", ..] => return Some(("1/2".into(), 2)),
-        ["half", ..] => return Some(("1/2".into(), 1)),
-        ["a" | "an", ..] => (1, 1),
-        _ => {
-            if first.starts_with(|c: char| c.is_ascii_digit())
-                && first
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || matches!(c, '.' | '/'))
-            {
-                return Some((first.to_string(), 1));
-            } else if let Some(n) = small(first) {
-                (n, 1)
-            } else if let Some(t) = tens(first) {
-                match words.get(1).and_then(|w| small(w)).filter(|n| *n < 10) {
-                    Some(n) => (t + n, 2),
-                    None => (t, 1),
-                }
-            } else {
-                // "twenty-four"
-                let (t, n) = first.split_once('-')?;
-                (tens(t)? + small(n).filter(|n| *n < 10)?, 1)
-            }
-        }
-    };
-    Some((whole.to_string(), used))
-}
-
-fn capitalize(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
-}
-
 /// How to say an item: "2 cartons of milk", "3 lemons", "eggs".
 pub fn describe(name: &str, quantity: &str) -> String {
     let name = spoken(name);
@@ -437,18 +397,10 @@ fn spoken(name: &str) -> String {
     }
 }
 
-/// "eggs", "eggs and milk", "eggs, milk and bread".
-pub fn join(items: &[String], conjunction: &str) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} {conjunction} {last}", rest.join(", ")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skills::words::join;
 
     fn add(items: &[(&str, &str)]) -> Option<Command> {
         Some(Command::Add(
@@ -474,6 +426,7 @@ mod tests {
             "add some milk to my grocery list",
             "put milk on the list",
             "at milk to the shopping list",
+            "had milk to the shopping-less",
             "add to the shopping list, milk",
             "we need milk",
             "we need to buy milk",
@@ -493,6 +446,11 @@ mod tests {
         assert_eq!(parse("add eggs, milk, and bread to the list"), three);
         assert_eq!(parse("add eggs, milk and bread to the list"), three);
         assert_eq!(parse("add eggs and milk and some bread"), three);
+        assert_eq!(parse("add eggs milk and bread to the list"), three);
+        assert_eq!(
+            parse("add rice flour and milk chocolate"),
+            add(&[("", "Rice flour"), ("", "Milk chocolate")])
+        );
         assert_eq!(
             parse("add mac and cheese and half and half"),
             add(&[("", "Mac and cheese"), ("", "Half and half")])

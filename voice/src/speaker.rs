@@ -84,18 +84,30 @@ impl Player {
 
 /// Two soft rising notes: "go ahead".
 pub fn chime() -> Sound {
+    notes(&[660.0, 880.0], 0.09, 0.15)
+}
+
+/// A timer going off: three insistent beeps, twice.
+pub fn alarm() -> Sound {
+    const BEEPS: [f32; 4] = [988.0, 988.0, 988.0, 0.0];
+    notes(&[BEEPS, BEEPS].concat(), 0.13, 0.5)
+}
+
+/// Notes (0 Hz is a rest) of `length` seconds each.
+fn notes(frequencies: &[f32], length: f32, volume: f32) -> Sound {
     const RATE: u32 = 22_050;
-    const NOTE: f32 = 0.09;
-    let mut samples = Vec::new();
-    for frequency in [660.0, 880.0] {
-        let n = (RATE as f32 * NOTE) as usize;
-        samples.extend((0..n).map(|i| {
-            let t = i as f32 / RATE as f32;
-            // Fading in and out avoids clicks.
-            let fade = (std::f32::consts::PI * i as f32 / n as f32).sin();
-            0.15 * fade * (std::f32::consts::TAU * frequency * t).sin()
-        }));
-    }
+    let n = (RATE as f32 * length) as usize;
+    let samples = frequencies
+        .iter()
+        .flat_map(|frequency| {
+            (0..n).map(move |i| {
+                let t = i as f32 / RATE as f32;
+                // Fading in and out avoids clicks.
+                let fade = (std::f32::consts::PI * i as f32 / n as f32).sin();
+                volume * fade * (std::f32::consts::TAU * frequency * t).sin()
+            })
+        })
+        .collect();
     Sound {
         samples,
         rate: RATE,

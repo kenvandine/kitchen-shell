@@ -134,6 +134,7 @@ impl Shell {
         let back_button = rail_button("go-previous-symbolic", "Back");
         let reload_button = rail_button("view-refresh-symbolic", "Reload");
         let voice = VoicePanel::new();
+        rail.append(&voice.timers.rail);
         rail.append(&voice.button);
         rail.append(&back_button);
         rail.append(&reload_button);
@@ -200,6 +201,7 @@ impl Shell {
         let content = gtk::Overlay::new();
         content.set_child(Some(&body));
         content.add_overlay(&voice.banner);
+        content.add_overlay(&voice.timers.card);
 
         let window = adw::ApplicationWindow::builder()
             .application(app)
