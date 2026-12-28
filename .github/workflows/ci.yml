@@ -52,6 +52,27 @@ jobs:
         with:
           path: voice-models
           key: voice-models-${{ hashFiles('voice/fetch-models.sh') }}
+      - name: TEMPORARY checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for r in kws-models asr-models tts-models; do
+            for p in 1 2 3 4 5 6 7 8; do
+              id=$(gh api repos/k2-fsa/sherpa-onnx/releases/tags/$r -q .id)
+              gh api "repos/k2-fsa/sherpa-onnx/releases/$id/assets?per_page=100&page=$p" \
+                -q '.[] | [.name, .size, .digest] | @tsv'
+            done
+          done > assets.tsv
+          BASE=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          grep -E 'moonshine.*-en-|ljspeech|libritts_r|silero_vad|kws-zipformer-giga' assets.tsv
+          for f in kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2 \
+              asr-models/silero_vad.onnx \
+              asr-models/sherpa-onnx-moonshine-base-en-quantized-2026-02-27.tar.bz2 \
+              tts-models/vits-piper-en_US-ljspeech-medium.tar.bz2 \
+              tts-models/vits-piper-en_US-libritts_r-medium.tar.bz2; do
+            curl -fsSL -o f "$BASE/$f" && echo "SHA $f $(sha256sum f)"
+            case $f in *.bz2) tar -tvjf f | grep -v espeak-ng-data/ | head -30;; esac
+          done
       - name: Fetch the speech models
         run: '[ -d voice-models ] || voice/fetch-models.sh --test voice-models'
       - name: Test on synthesized speech
