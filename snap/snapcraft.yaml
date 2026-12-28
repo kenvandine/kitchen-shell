@@ -15,6 +15,9 @@ description: |
     snap set kitchen-shell sites.ha.name="Home Assistant" \
                            sites.ha.url=http://homeassistant.local:8123
 
+  Optional voice control manages a homelab shopping list by voice, with all
+  speech processing on the device. It is off until voice.enabled is set.
+
   See the README for every option.
 license: GPL-3.0-or-later
 source-code: https://github.com/kenvandine/kitchen-shell
@@ -49,6 +52,9 @@ layout:
   # below points libxkbcommon at the staged copy too.
   /usr/share/xkeyboard-config-2:
     bind: $SNAP/usr/share/xkeyboard-config-2
+  # alsa-lib's configuration includes files by absolute path.
+  /usr/share/alsa:
+    bind: $SNAP/usr/share/alsa
 
 apps:
   kitchen-shell:
@@ -91,6 +97,31 @@ apps:
       GST_PLUGIN_SCANNER: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner
       GST_REGISTRY: $SNAP_USER_COMMON/.cache/gstreamer-registry.bin
 
+  # Voice control: listens for the wake word and acts on what follows. Its
+  # own service, so a problem with a microphone or a model can't take the
+  # screen down. The configure hook starts it when voice.enabled is set.
+  voice:
+    command: usr/bin/kitchen-voice
+    daemon: simple
+    install-mode: disable
+    restart-condition: always
+    restart-delay: 3s
+    environment: &voice-environment
+      ESPEAK_DATA_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR
+    plugs: &voice-plugs
+      # Ubuntu Core has no sound server to go through, so the microphone
+      # and speaker are used directly.
+      - alsa
+      - network        # the shopping list
+      - network-bind   # its status socket
+
+  # Setting voice control up: `kitchen-shell.voice-control devices`, `say`
+  # and `do`.
+  voice-control:
+    command: usr/bin/kitchen-voice
+    environment: *voice-environment
+    plugs: *voice-plugs
+
   # `kitchen-shell.config-check < file` - validate a config by hand.
   config-check:
     command: usr/bin/kitchen-config normalize
@@ -108,6 +139,8 @@ parts:
       - libgtk-4-dev
       - libadwaita-1-dev
       - libwebkitgtk-6.0-dev
+      - libasound2-dev
+      - libespeak-ng-dev
     stage-packages:
       - libgtk-4-1
       - libadwaita-1-0
@@ -122,6 +155,11 @@ parts:
       - fontconfig-config
       - xkb-data
       - fonts-ubuntu
+      # Voice control: audio, and pronunciation for the spoken replies.
+      - libasound2t64
+      - libasound2-data
+      - libespeak-ng1
+      - espeak-ng-data
       # Emoji are the easiest site icons; without a colour emoji font
       # they'd render as empty boxes on Core, which ships no fonts.
       - fonts-noto-color-emoji
@@ -139,9 +177,20 @@ parts:
       craftctl default
       craftctl set version="$(git describe --tags --always --dirty 2>/dev/null || echo 0.1.0)"
     override-build: |
-      cargo build --release --locked --bin kitchen-shell --bin kitchen-config
+      cargo build --release --locked --bin kitchen-shell --bin kitchen-config --bin kitchen-voice
       install -D -m0755 target/release/kitchen-shell "$CRAFT_PART_INSTALL/usr/bin/kitchen-shell"
       install -D -m0755 target/release/kitchen-config "$CRAFT_PART_INSTALL/usr/bin/kitchen-config"
+      install -D -m0755 target/release/kitchen-voice "$CRAFT_PART_INSTALL/usr/bin/kitchen-voice"
+
+  # About 200 MB of speech models, so that voice control works offline.
+  voice-models:
+    plugin: nil
+    source: voice
+    build-packages:
+      - bzip2
+      - curl
+    override-build: |
+      ./fetch-models.sh "$CRAFT_PART_INSTALL/usr/share/kitchen-voice"
 
   launchers:
     plugin: dump

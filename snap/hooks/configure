@@ -17,6 +17,13 @@ out="$SNAP_DATA/config.json"
 "$SNAP/usr/bin/kitchen-config" normalize < "$raw" > "$out.tmp"
 mv "$out.tmp" "$out"   # atomic: the shell never reads a half-written file
 
+# The voice service only runs while it's wanted, and restarts by itself when
+# its other options change.
+case "$(snapctl get voice.enabled)" in
+    true|yes|on|1) snapctl start --enable "$SNAP_INSTANCE_NAME.voice" 2>&1 || true ;;
+    *)             snapctl stop --disable "$SNAP_INSTANCE_NAME.voice" 2>&1 || true ;;
+esac
+
 case "$(snapctl get daemon)" in
     true)  snapctl start --enable "$SNAP_INSTANCE_NAME.kitchen-shell" 2>&1 || true ;;
     false) snapctl stop --disable "$SNAP_INSTANCE_NAME.kitchen-shell" 2>&1 || true ;;

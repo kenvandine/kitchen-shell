@@ -17,6 +17,7 @@
 //! watched here and applied live, no restart needed.
 
 mod ui;
+mod voice;
 
 use gtk::prelude::*;
 use gtk4 as gtk;

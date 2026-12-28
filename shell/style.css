@@ -91,3 +91,18 @@
 .error-detail {
   font-size: 18px;
 }
+
+.voice-banner {
+  margin: 32px;
+  padding: 20px 36px;
+  min-width: 420px;
+  border-radius: 9999px;
+  background-color: @dialog_bg_color;
+  color: @dialog_fg_color;
+  font-size: 28px;
+  box-shadow: 0 4px 20px alpha(black, 0.45);
+}
+
+.listening {
+  color: @accent_color;
+}

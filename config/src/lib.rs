@@ -20,6 +20,8 @@
 //! snap set kitchen-shell sites="$(cat sites.json)"
 //! ```
 
+pub mod voice_ipc;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fmt;
@@ -34,6 +36,8 @@ pub const KEYS: &[&str] = &[
     "zoom",
     "theme",
     "clock-format",
+    "voice",
+    "shopping-list",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -73,6 +77,53 @@ pub enum ClockFormat {
     H12,
 }
 
+/// How readily the wake word triggers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Sensitivity {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+/// Options of the `voice` service (`voice.<option>`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct Voice {
+    /// Off by default: a microphone that is always listening is opt-in.
+    pub enabled: bool,
+    /// Any short English phrase; no training needed.
+    pub wake_word: String,
+    pub wake_sensitivity: Sensitivity,
+    /// ALSA device names, or `auto` for the first card that can do it.
+    pub input_device: String,
+    pub output_device: String,
+    /// Speak the replies (they're always shown on screen).
+    pub spoken_replies: bool,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Voice {
+            enabled: false,
+            wake_word: "hey kitchen".into(),
+            wake_sensitivity: Sensitivity::default(),
+            input_device: "auto".into(),
+            output_device: "auto".into(),
+            spoken_replies: true,
+        }
+    }
+}
+
+/// The homelab shopping list app that voice commands manage.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct ShoppingList {
+    /// Base URL; the REST API is at `<url>/api/v1`.
+    pub url: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Config {
@@ -91,6 +142,10 @@ pub struct Config {
     pub zoom: f64,
     pub theme: Theme,
     pub clock_format: ClockFormat,
+    #[serde(default)]
+    pub voice: Voice,
+    #[serde(default)]
+    pub shopping_list: ShoppingList,
 }
 
 impl Default for Config {
@@ -103,6 +158,8 @@ impl Default for Config {
             zoom: 1.0,
             theme: Theme::default(),
             clock_format: ClockFormat::default(),
+            voice: Voice::default(),
+            shopping_list: ShoppingList::default(),
         }
     }
 }
@@ -177,6 +234,28 @@ pub fn from_snap_config(raw: &Map<String, Value>) -> Result<Config, ConfigError>
         };
     }
 
+    if let Some(v) = raw.get("voice") {
+        cfg.voice = parse_voice(v)?;
+    }
+    if let Some(v) = raw.get("shopping-list") {
+        for (key, value) in options(v, "shopping-list")? {
+            match key.as_str() {
+                "url" => {
+                    let url = as_string(value, "shopping-list.url")?;
+                    if !url.is_empty() {
+                        validate_url("shopping-list.url", &url)?;
+                        cfg.shopping_list.url = Some(url.trim_end_matches('/').to_string());
+                    }
+                }
+                _ => {
+                    return err(format!(
+                        "shopping-list: unknown option {key:?} (expected url)"
+                    ))
+                }
+            }
+        }
+    }
+
     if let Some(id) = &cfg.default_site {
         if cfg.site(id).is_none() {
             let known: Vec<&str> = cfg.sites.iter().map(|s| s.id.as_str()).collect();
@@ -206,6 +285,75 @@ pub fn merge_documents(input: &str) -> Result<Map<String, Value>, ConfigError> {
         }
     }
     Ok(merged)
+}
+
+/// The fields of a nested option such as `voice.*`; unset ones are null.
+fn options<'a>(
+    v: &'a Value,
+    key: &str,
+) -> Result<impl Iterator<Item = (&'a String, &'a Value)>, ConfigError> {
+    match v {
+        Value::Object(map) => Ok(map.iter().filter(|(_, v)| !v.is_null())),
+        _ => err(format!("{key} must be set per option, as {key}.<option>")),
+    }
+}
+
+fn parse_voice(v: &Value) -> Result<Voice, ConfigError> {
+    let mut voice = Voice::default();
+    for (key, value) in options(v, "voice")? {
+        let name = format!("voice.{key}");
+        match key.as_str() {
+            "enabled" => voice.enabled = as_bool(value, &name)?,
+            "spoken-replies" => voice.spoken_replies = as_bool(value, &name)?,
+            "wake-word" => voice.wake_word = parse_wake_word(&as_string(value, &name)?)?,
+            "wake-sensitivity" => {
+                voice.wake_sensitivity = match as_string(value, &name)?.as_str() {
+                    "low" => Sensitivity::Low,
+                    "medium" => Sensitivity::Medium,
+                    "high" => Sensitivity::High,
+                    other => {
+                        return err(format!(
+                            "{name} must be low, medium or high (got {other:?})"
+                        ))
+                    }
+                }
+            }
+            "input-device" => voice.input_device = parse_device(value, &name)?,
+            "output-device" => voice.output_device = parse_device(value, &name)?,
+            _ => {
+                return err(format!(
+                    "voice: unknown option {key:?} (expected enabled, wake-word, \
+                     wake-sensitivity, input-device, output-device, spoken-replies)"
+                ))
+            }
+        }
+    }
+    Ok(voice)
+}
+
+fn parse_device(v: &Value, key: &str) -> Result<String, ConfigError> {
+    let s = as_string(v, key)?;
+    Ok(if s.is_empty() { "auto".into() } else { s })
+}
+
+/// The wake word model knows the English alphabet and nothing else, and
+/// one short word would go off all day.
+fn parse_wake_word(s: &str) -> Result<String, ConfigError> {
+    let words: Vec<String> = s.split_whitespace().map(str::to_lowercase).collect();
+    let phrase = words.join(" ");
+    let letters = phrase.chars().filter(char::is_ascii_lowercase).count();
+    if !phrase
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c == ' ' || c == '\'')
+        || letters < 6
+        || words.len() > 5
+    {
+        return err(format!(
+            "voice.wake-word must be a phrase of at least 6 letters and at most 5 words, \
+             using only a-z (got {s:?})"
+        ));
+    }
+    Ok(phrase)
 }
 
 fn parse_sites(v: &Value) -> Result<Vec<Site>, ConfigError> {
@@ -285,7 +433,7 @@ fn parse_site(id: &str, obj: &Map<String, Value>) -> Result<Site, ConfigError> {
             ))
         }
     };
-    validate_url(id, &url)?;
+    validate_url(&format!("sites.{id}.url"), &url)?;
     let name = match obj.get("name") {
         Some(n) => as_string(n, &format!("sites.{id}.name"))?,
         None => id.to_string(),
@@ -307,7 +455,7 @@ fn parse_site(id: &str, obj: &Map<String, Value>) -> Result<Site, ConfigError> {
     })
 }
 
-fn validate_url(id: &str, url: &str) -> Result<(), ConfigError> {
+fn validate_url(key: &str, url: &str) -> Result<(), ConfigError> {
     let rest = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"));
@@ -318,7 +466,7 @@ fn validate_url(id: &str, url: &str) -> Result<(), ConfigError> {
             Ok(())
         }
         _ => err(format!(
-            "sites.{id}.url must be an http:// or https:// URL with a host (got {url:?})"
+            "{key} must be an http:// or https:// URL with a host (got {url:?})"
         )),
     }
 }
@@ -460,6 +608,62 @@ mod tests {
         assert!(cfg(json!({"idle-timeout": 2.5})).is_err());
         assert!(cfg(json!({"zoom": 9})).is_err());
         assert!(cfg(json!({"theme": "neon"})).is_err());
+    }
+
+    #[test]
+    fn voice_is_off_until_asked_for() {
+        let c = cfg(json!({})).unwrap();
+        assert!(!c.voice.enabled);
+        assert_eq!(c.voice.wake_word, "hey kitchen");
+        assert_eq!(c.shopping_list.url, None);
+    }
+
+    #[test]
+    fn voice_options() {
+        let c = cfg(json!({
+            "voice": {"enabled": "true", "wake-word": " Okay  Kitchen ",
+                      "wake-sensitivity": "high", "input-device": "plughw:CARD=ArrayUAC10",
+                      "output-device": "", "spoken-replies": false},
+            "shopping-list": {"url": "https://list.tail1234.ts.net/"}
+        }))
+        .unwrap();
+        assert!(c.voice.enabled);
+        assert_eq!(c.voice.wake_word, "okay kitchen");
+        assert_eq!(c.voice.wake_sensitivity, Sensitivity::High);
+        assert_eq!(c.voice.input_device, "plughw:CARD=ArrayUAC10");
+        assert_eq!(c.voice.output_device, "auto");
+        assert!(!c.voice.spoken_replies);
+        assert_eq!(
+            c.shopping_list.url.as_deref(),
+            Some("https://list.tail1234.ts.net")
+        );
+    }
+
+    #[test]
+    fn rejects_bad_voice_options() {
+        for v in [
+            json!({"voice": {"wake-word": "hey"}}),
+            json!({"voice": {"wake-word": "hé kitchen"}}),
+            json!({"voice": {"wake-word": "computer 5000"}}),
+            json!({"voice": {"wake-sensitivity": "max"}}),
+            json!({"voice": {"volume": 3}}),
+            json!({"voice": true}),
+            json!({"shopping-list": {"url": "list.lan:8100"}}),
+            json!({"shopping-list": {"token": "x"}}),
+        ] {
+            assert!(cfg(v.clone()).is_err(), "{v}");
+        }
+    }
+
+    #[test]
+    fn reads_a_config_written_before_voice_existed() {
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        old.as_object_mut().unwrap().remove("voice");
+        old.as_object_mut().unwrap().remove("shopping-list");
+        assert_eq!(
+            serde_json::from_value::<Config>(old).unwrap(),
+            Config::default()
+        );
     }
 
     #[test]

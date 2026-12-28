@@ -11,6 +11,8 @@ use kitchen_config::{ClockFormat, Config, Site, Theme};
 use libadwaita as adw;
 use webkit6::prelude::*;
 
+use crate::voice::VoicePanel;
+
 thread_local! {
     static SHELL: RefCell<Option<Rc<Shell>>> = const { RefCell::new(None) };
 }
@@ -84,6 +86,7 @@ pub struct Shell {
     home_button: gtk::Button,
     back_button: gtk::Button,
     reload_button: gtk::Button,
+    voice: Rc<VoicePanel>,
     tiles: gtk::FlowBox,
     empty: adw::StatusPage,
     home_content: gtk::Box,
@@ -130,6 +133,8 @@ impl Shell {
 
         let back_button = rail_button("go-previous-symbolic", "Back");
         let reload_button = rail_button("view-refresh-symbolic", "Reload");
+        let voice = VoicePanel::new();
+        rail.append(&voice.button);
         rail.append(&back_button);
         rail.append(&reload_button);
 
@@ -191,12 +196,17 @@ impl Shell {
         body.append(&rail);
         body.append(&stack);
 
+        // What voice control is up to floats over whatever is showing.
+        let content = gtk::Overlay::new();
+        content.set_child(Some(&body));
+        content.add_overlay(&voice.banner);
+
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Kitchen")
             .default_width(1920)
             .default_height(1080)
-            .content(&body)
+            .content(&content)
             .build();
         // Frame makes every surface fullscreen anyway; asking explicitly also
         // gives the right result when run nested on a desktop for testing.
@@ -211,6 +221,7 @@ impl Shell {
             home_button,
             back_button,
             reload_button,
+            voice,
             tiles,
             empty,
             home_content,
@@ -476,6 +487,8 @@ impl Shell {
             self.stack.remove(&page.root);
         }
 
+        self.voice.set_enabled(cfg.voice.enabled);
+
         let has_sites = !pages.is_empty();
         *self.pages.borrow_mut() = pages;
         *self.config.borrow_mut() = cfg;
@@ -737,7 +750,7 @@ fn network_session() -> webkit6::NetworkSession {
     session
 }
 
-fn rail_button(icon: &str, label: &str) -> gtk::Button {
+pub(crate) fn rail_button(icon: &str, label: &str) -> gtk::Button {
     let img = gtk::Image::from_icon_name(icon);
     img.set_pixel_size(RAIL_ICON);
     let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);

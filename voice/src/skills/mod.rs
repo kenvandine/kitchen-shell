@@ -1,0 +1,297 @@
+//! What voice commands can do.
+//!
+//! Each [`Skill`] looks at an utterance and either acts on it or passes. To
+//! add one (timers are next), implement the trait and list it in
+//! `main.rs`; nothing in the audio pipeline needs to change.
+
+pub mod shopping;
+
+/// A transcribed command, tidied up for matching: lower case, without the
+/// wake word, polite filler or closing punctuation. Commas are kept, since
+/// they separate items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Utterance(String);
+
+/// What to tell the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub text: String,
+    /// The reply is a question: listen for the answer straight away, and
+    /// give it to the same skill's [`Skill::answer`].
+    pub expects_answer: bool,
+}
+
+pub trait Skill {
+    /// Act on a command, or return `None` if it isn't one of this skill's.
+    fn handle(&mut self, said: &Utterance) -> Option<Reply>;
+
+    /// The answer to this skill's own question. `None` if it isn't one, in
+    /// which case it's treated as a new command.
+    fn answer(&mut self, _said: &Utterance) -> Option<Reply> {
+        None
+    }
+
+    /// The question won't be answered; forget it.
+    fn forget(&mut self) {}
+}
+
+impl Reply {
+    pub fn say(text: impl Into<String>) -> Self {
+        Reply {
+            text: text.into(),
+            expects_answer: false,
+        }
+    }
+
+    pub fn ask(text: impl Into<String>) -> Self {
+        Reply {
+            text: text.into(),
+            expects_answer: true,
+        }
+    }
+}
+
+impl Utterance {
+    pub fn new(transcript: &str, wake_word: &str) -> Self {
+        let mut text = String::with_capacity(transcript.len());
+        let chars: Vec<char> = transcript.to_lowercase().chars().collect();
+        for (i, &c) in chars.iter().enumerate() {
+            let in_number = i > 0
+                && chars[i - 1].is_ascii_digit()
+                && chars.get(i + 1).is_some_and(char::is_ascii_digit);
+            match c {
+                '\u{2019}' => text.push('\''),
+                '.' if in_number => text.push('.'),
+                ',' if in_number => {}
+                ',' | ';' => text.push_str(", "),
+                '\'' | '%' | '/' | '&' => text.push(c),
+                c if c.is_alphanumeric() => text.push(c),
+                '-' if !text.is_empty() => text.push('-'),
+                _ => text.push(' '),
+            }
+        }
+        let mut words: Vec<&str> = text
+            .split_whitespace()
+            .filter(|w| !matches!(*w, "um" | "uh" | "umm" | "uhh" | "-"))
+            .collect();
+
+        strip_wake_word(&mut words, wake_word);
+        // Repeat, since people stack these: "okay, could you please ...".
+        loop {
+            let rest = [
+                &["please"][..],
+                &["okay"],
+                &["ok"],
+                &["hey"],
+                &["and"],
+                &["can", "you"],
+                &["could", "you"],
+                &["would", "you"],
+            ]
+            .iter()
+            .find_map(|p| strip_words(&words, p).map(<[&str]>::to_vec));
+            match rest {
+                Some(rest) => words = rest,
+                None => break,
+            }
+        }
+        while let Some(last) = words.pop() {
+            match last.trim_end_matches(',') {
+                "" | "please" | "thanks" => {}
+                "you" if words.last() == Some(&"thank") => {
+                    words.pop();
+                }
+                last => {
+                    words.push(last);
+                    break;
+                }
+            }
+        }
+        Utterance(words.join(" "))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// The words after `prefix`, ignoring commas in between.
+fn strip_words<'a, 'b>(words: &'b [&'a str], prefix: &[&str]) -> Option<&'b [&'a str]> {
+    let matches = words.len() >= prefix.len()
+        && words
+            .iter()
+            .zip(prefix)
+            .all(|(w, p)| w.trim_end_matches(',') == *p);
+    matches.then(|| &words[prefix.len()..])
+}
+
+/// Recording starts a little before the wake word, so the transcript opens
+/// with it, perhaps after the tail of something else. Speech-to-text doesn't
+/// always spell it our way ("Hey, Kitchin"), so close is good enough.
+fn strip_wake_word(words: &mut Vec<&str>, wake_word: &str) {
+    const EARLIEST_WORDS: usize = 4;
+    let wake: Vec<&str> = wake_word.split_whitespace().collect();
+    let close = |heard: &[&str], wake: &[&str]| {
+        heard.iter().zip(wake).all(|(heard, wake)| {
+            let allowed = if wake.len() < 5 { 1 } else { 2 };
+            edit_distance(heard.trim_end_matches(','), wake) <= allowed
+        })
+    };
+    let found = words
+        .windows(wake.len())
+        .take(EARLIEST_WORDS)
+        .position(|heard| close(heard, &wake))
+        .map(|at| at + wake.len())
+        // Or just the end of it.
+        .or_else(|| {
+            (1..wake.len()).find_map(|cut| {
+                let rest = &wake[cut..];
+                (words.len() >= rest.len() && close(&words[..rest.len()], rest))
+                    .then_some(rest.len())
+            })
+        });
+    if let Some(end) = found {
+        words.drain(..end);
+    }
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let substitute = diagonal + usize::from(ca != *cb);
+            diagonal = row[j + 1];
+            row[j + 1] = substitute.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[b.len()]
+}
+
+/// Offers each utterance to the skills in turn, and keeps track of which
+/// one is waiting for an answer.
+pub struct Skills {
+    skills: Vec<Box<dyn Skill>>,
+    asking: Option<usize>,
+}
+
+impl Skills {
+    pub fn new(skills: Vec<Box<dyn Skill>>) -> Self {
+        Skills {
+            skills,
+            asking: None,
+        }
+    }
+
+    pub fn respond(&mut self, said: &Utterance) -> Reply {
+        let asking = self.asking.take();
+        if matches!(
+            said.as_str(),
+            "cancel" | "never mind" | "nevermind" | "stop" | "forget it"
+        ) {
+            if let Some(i) = asking {
+                self.skills[i].forget();
+            }
+            return Reply::say("Okay.");
+        }
+        if let Some(i) = asking {
+            if let Some(reply) = self.skills[i].answer(said) {
+                return self.track(i, reply);
+            }
+            self.skills[i].forget();
+        }
+        for i in 0..self.skills.len() {
+            if let Some(reply) = self.skills[i].handle(said) {
+                return self.track(i, reply);
+            }
+        }
+        Reply::say(format!("Sorry, I can't help with \"{}\".", said.as_str()))
+    }
+
+    /// Nobody answered.
+    pub fn forget(&mut self) {
+        if let Some(i) = self.asking.take() {
+            self.skills[i].forget();
+        }
+    }
+
+    fn track(&mut self, skill: usize, reply: Reply) -> Reply {
+        if reply.expects_answer {
+            self.asking = Some(skill);
+        }
+        reply
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tidy(s: &str) -> String {
+        Utterance::new(s, "hey kitchen").as_str().to_string()
+    }
+
+    #[test]
+    fn tidies_transcripts() {
+        for (said, want) in [
+            (
+                "Add eggs, milk, and bread to the shopping list.",
+                "add eggs, milk, and bread to the shopping list",
+            ),
+            ("Hey, Kitchen! Add eggs.", "add eggs"),
+            ("Kitchen, what\u{2019}s on the list?", "what's on the list"),
+            ("Okay, could you please add eggs, please?", "add eggs"),
+            (
+                "Add 1.5 pounds of beef. Thank you.",
+                "add 1.5 pounds of beef",
+            ),
+            ("Add 2% milk", "add 2% milk"),
+            ("Add all-purpose flour", "add all-purpose flour"),
+            ("Hey Kitchen.", ""),
+            ("Hey Kitchin, add milk.", "add milk"),
+            ("...so yeah. Hey kitchen, add milk.", "add milk"),
+            ("Hey kitchen, add kitchen towels.", "add kitchen towels"),
+            ("Add chicken to the list.", "add chicken to the list"),
+            ("...", ""),
+        ] {
+            assert_eq!(tidy(said), want, "{said:?}");
+        }
+    }
+
+    /// Asks a question about "ask", and takes "yes" for an answer.
+    struct Fake(bool);
+    impl Skill for Fake {
+        fn handle(&mut self, said: &Utterance) -> Option<Reply> {
+            (said.as_str() == "ask").then(|| {
+                self.0 = true;
+                Reply::ask("Really?")
+            })
+        }
+        fn answer(&mut self, said: &Utterance) -> Option<Reply> {
+            assert!(self.0);
+            (said.as_str() == "yes").then(|| Reply::say("Done."))
+        }
+        fn forget(&mut self) {
+            self.0 = false;
+        }
+    }
+
+    #[test]
+    fn answers_go_to_the_skill_that_asked() {
+        let say = |s: &mut Skills, t: &str| s.respond(&Utterance::new(t, "hey kitchen")).text;
+        let mut s = Skills::new(vec![Box::new(Fake(false))]);
+        assert_eq!(say(&mut s, "Yes."), "Sorry, I can't help with \"yes\".");
+        assert_eq!(say(&mut s, "Ask."), "Really?");
+        assert_eq!(say(&mut s, "Yes."), "Done.");
+        assert_eq!(say(&mut s, "Ask."), "Really?");
+        assert_eq!(say(&mut s, "Ask."), "Really?");
+        assert_eq!(say(&mut s, "Never mind."), "Okay.");
+        assert_eq!(say(&mut s, "Yes."), "Sorry, I can't help with \"yes\".");
+    }
+}
