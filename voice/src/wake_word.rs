@@ -15,6 +15,8 @@ use std::collections::HashMap;
 pub struct WakeWord {
     spotter: KeywordSpotter,
     stream: OnlineStream,
+    /// Samples fed to `stream`.
+    fed: usize,
 }
 
 impl WakeWord {
@@ -47,26 +49,37 @@ impl WakeWord {
 
         let spotter = KeywordSpotter::create(&config).ok_or("can't load the wake word model")?;
         let stream = spotter.create_stream();
-        Ok(WakeWord { spotter, stream })
+        Ok(WakeWord {
+            spotter,
+            stream,
+            fed: 0,
+        })
     }
 
-    /// Feed the next bit of audio; true if it completed the wake word.
-    pub fn heard_in(&mut self, samples: &[f32]) -> bool {
+    /// Feed the next bit of audio. If it completed the wake word, returns how
+    /// many samples ago the last part of it was said: recognizing it takes
+    /// a moment.
+    pub fn heard_in(&mut self, samples: &[f32]) -> Option<usize> {
+        self.fed += samples.len();
         self.stream.accept_waveform(SAMPLE_RATE, samples);
         while self.spotter.is_ready(&self.stream) {
             self.spotter.decode(&self.stream);
             let found = self.spotter.get_result(&self.stream);
-            if found.is_some_and(|r| !r.keyword.is_empty()) {
+            if let Some(found) = found.filter(|r| !r.keyword.is_empty()) {
+                let last = found.timestamps.last().copied().unwrap_or(0.0);
+                let last = (f64::from(last) * f64::from(SAMPLE_RATE)) as usize;
+                let ago = self.fed.saturating_sub(last);
                 self.reset();
-                return true;
+                return Some(ago);
             }
         }
-        false
+        None
     }
 
     /// Forget what was heard so far.
     pub fn reset(&mut self) {
         self.stream = self.spotter.create_stream();
+        self.fed = 0;
     }
 }
 

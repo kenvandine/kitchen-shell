@@ -5,7 +5,7 @@
 #
 #   wake-word/        spots any English phrase (Zipformer, GigaSpeech)
 #   silero_vad.onnx   tells speech from silence
-#   speech-to-text/   Moonshine v2 base, English
+#   speech-to-text/   NVIDIA Parakeet TDT 110M, English
 #   voice/            Piper's LJSpeech voice, for replies
 #   test-voices/      with --test: a Piper voice with 904 speakers
 #
@@ -67,10 +67,13 @@ download asr-models/silero_vad.onnx \
     9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6
 cp "$TMP/file" "$OUT/silero_vad.onnx"
 
-unpack asr-models/sherpa-onnx-moonshine-base-en-quantized-2026-02-27.tar.bz2 \
-    43232c1d13013d37317163baec3135bd771a186a4356f28c889bab453bb0e891
+unpack asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2 \
+    TBD
 mkdir -p "$OUT/speech-to-text"
-cp "$TMP"/model/*.ort "$TMP/model/tokens.txt" "$TMP/model/LICENSE" "$OUT/speech-to-text/"
+for part in encoder decoder joiner; do
+    cp "$TMP"/model/$part*.onnx "$OUT/speech-to-text/$part.onnx"
+done
+cp "$TMP/model/tokens.txt" "$OUT/speech-to-text/"
 
 voice vits-piper-en_US-ljspeech-medium.tar.bz2 \
     3dfb4b759d8be032a4903a9538d128b0fda2a06ab1de6cbc2d93a97e2dd83dba voice

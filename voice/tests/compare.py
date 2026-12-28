@@ -18,16 +18,23 @@ def nemo(n):
     d = get(n); return so.OfflineRecognizer.from_transducer(encoder=f(d,"enc*.onnx"), decoder=f(d,"dec*.onnx"), joiner=f(d,"joi*.onnx"), tokens=f(d,"tokens.txt"), num_threads=3, model_type="nemo_transducer")
 def zipf(n):
     d = get(n); return so.OfflineRecognizer.from_transducer(encoder=f(d,"enc*int8.onnx"), decoder=f(d,"dec*.onnx"), joiner=f(d,"joi*int8.onnx"), tokens=f(d,"tokens.txt"), num_threads=3)
-M = {
- "moonshine-tiny": lambda: moon("sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27"),
- "moonshine-base": lambda: moon("sherpa-onnx-moonshine-base-en-quantized-2026-02-27"),
- "whisper-base.en": lambda: whisper("base.en"),
- "whisper-small.en": lambda: whisper("small.en"),
- "parakeet-v2": lambda: nemo("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"),
- "parakeet-110m": lambda: nemo("sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8"),
- "fast-conformer": lambda: nemo("sherpa-onnx-nemo-fast-conformer-transducer-en-24500-int8"),
- "zipformer-gigaspeech": lambda: zipf("sherpa-onnx-zipformer-gigaspeech-2023-12-12"),
-}
+P = "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8"
+Z = "sherpa-onnx-zipformer-gigaspeech-2023-12-12"
+HOT = ["add", "put", "a dozen eggs", "cartons", "shopping list", "to the shopping list", "on the list", "set a timer", "timer for", "pasta", "set a pasta timer", "minutes"]
+def hot(kind, n, score):
+    d = get(n); os.makedirs("/tmp/h", exist_ok=True)
+    vocab = f"/tmp/h/{kind}.vocab"
+    toks = [l.rsplit(" ", 1)[0] for l in open(f(d, "tokens.txt"), encoding="utf-8")]
+    open(vocab, "w").write("".join(f"{t}\t{-i}\n" for i, t in enumerate(toks)))
+    hf = f"/tmp/h/{kind}.txt"
+    open(hf, "w").write("\n".join(h.upper() if kind == "z" else h for h in HOT) + "\n")
+    q = "*int8.onnx" if kind == "z" else "*.onnx"
+    return so.OfflineRecognizer.from_transducer(encoder=f(d,"enc"+q), decoder=f(d,"dec*.onnx"), joiner=f(d,"joi"+q), tokens=f(d,"tokens.txt"), num_threads=3,
+        model_type="" if kind == "z" else "nemo_transducer", decoding_method="modified_beam_search", hotwords_file=hf, hotwords_score=score, modeling_unit="bpe", bpe_vocab=vocab)
+M = {"parakeet-110m": lambda: nemo(P)}
+for sc in (1.0, 2.0, 3.0):
+    M[f"parakeet-110m-hot-{sc}"] = lambda sc=sc: hot("p", P, sc)
+    M[f"zipformer-hot-{sc}"] = lambda sc=sc: hot("z", Z, sc)
 W = "zero one two three four five six seven eight nine ten".split()
 def norm(s):
     s = re.sub(r"[^a-z0-9' ]", " ", s.lower()).replace("15", "fifteen").replace("ten", "10")

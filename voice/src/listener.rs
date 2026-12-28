@@ -52,6 +52,8 @@ pub struct Listener {
     recording: bool,
     /// How much of `audio` was there before anyone could answer.
     head_start: usize,
+    /// Where in `audio` the last part of the wake word starts.
+    wake_word_end: usize,
 }
 
 impl Listener {
@@ -76,9 +78,10 @@ impl Listener {
 
         let mut config = OfflineRecognizerConfig::default();
         let model = &mut config.model_config;
-        model.moonshine.encoder = Some(models.file("speech-to-text/encoder_model.ort")?);
-        model.moonshine.merged_decoder =
-            Some(models.file("speech-to-text/decoder_model_merged.ort")?);
+        model.transducer.encoder = Some(models.file("speech-to-text/encoder.onnx")?);
+        model.transducer.decoder = Some(models.file("speech-to-text/decoder.onnx")?);
+        model.transducer.joiner = Some(models.file("speech-to-text/joiner.onnx")?);
+        model.model_type = Some("nemo_transducer".into());
         model.tokens = Some(models.file("speech-to-text/tokens.txt")?);
         // Leaves a core of the Pi's four to the screen.
         model.num_threads = 3;
@@ -93,6 +96,7 @@ impl Listener {
             audio: Vec::new(),
             recording: false,
             head_start: 0,
+            wake_word_end: 0,
         })
     }
 
@@ -102,9 +106,10 @@ impl Listener {
         if !self.recording {
             let excess = self.audio.len().saturating_sub(LOOK_BACK);
             self.audio.drain(..excess);
-            if !self.wake_word.heard_in(samples) {
+            let Some(ago) = self.wake_word.heard_in(samples) else {
                 return Heard::Nothing;
-            }
+            };
+            self.wake_word_end = self.audio.len().saturating_sub(ago);
             self.voice_activity.reset();
             self.voice_activity.clear();
             self.voice_activity.accept_waveform(&self.audio);
@@ -138,6 +143,7 @@ impl Listener {
         self.wake_word.reset();
         self.recording = false;
         self.head_start = 0;
+        self.wake_word_end = 0;
     }
 
     /// What was said, after [`Heard::Speech`]. `None` if that was only the
@@ -147,7 +153,12 @@ impl Listener {
         let stream = self.recognizer.create_stream();
         stream.accept_waveform(SAMPLE_RATE, &self.audio);
         self.recognizer.decode(&stream);
-        let text = stream.get_result().map(|r| r.text).unwrap_or_default();
+        let text = match stream.get_result() {
+            Some(result) => self
+                .after_wake_word(&result.tokens, result.timestamps.as_deref())
+                .unwrap_or(result.text),
+            None => String::new(),
+        };
         let length = Duration::from_secs_f32(self.audio.len() as f32 / SAMPLE_RATE as f32);
         // Not the words: what's said in the kitchen doesn't belong in a log.
         eprintln!(
@@ -168,6 +179,23 @@ impl Listener {
         }
         self.stop();
         (!said.is_empty()).then_some(said)
+    }
+
+    /// The words that start after the wake word, going by the time of each.
+    /// More reliable than recognizing it in the text, where a mumbled one
+    /// can turn into anything.
+    fn after_wake_word(&self, tokens: &[String], times: Option<&[f32]>) -> Option<String> {
+        let times = times.filter(|t| t.len() == tokens.len())?;
+        let end = self.wake_word_end as f32 / SAMPLE_RATE as f32;
+        // A word is a token that starts with a space, and the ones after it
+        // that don't.
+        let start = tokens
+            .iter()
+            .zip(times)
+            .position(|(token, time)| token.starts_with([' ', '▁']) && *time > end)
+            .unwrap_or(tokens.len());
+        let start = if self.wake_word_end == 0 { 0 } else { start };
+        Some(tokens[start..].concat().replace('▁', " "))
     }
 
     pub fn is_recording(&self) -> bool {
