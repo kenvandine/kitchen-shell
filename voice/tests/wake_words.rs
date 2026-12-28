@@ -3,22 +3,23 @@ use kitchen_voice::{models::Models, speaker::Synthesizer, wake_word::WakeWord, S
 use sherpa_onnx::LinearResampler;
 
 const SPEAKERS: [i32; 12] = [0, 60, 100, 180, 250, 330, 400, 500, 600, 700, 800, 850];
-const CANDIDATES: &[(&str, &str)] = &[
-    ("hey kitchen", "Hey Kitchen"),
-    ("hestia", "Hess-tee-uh"),
-    ("hey hestia", "Hey Hess-tee-uh"),
-    ("athena", "Athena"),
-    ("hey athena", "Hey Athena"),
-    ("hermes", "Hermes"),
-    ("hey hermes", "Hey Hermes"),
-    ("calypso", "Calypso"),
-    ("hey calypso", "Hey Calypso"),
-    ("pandora", "Pandora"),
-    ("hey pandora", "Hey Pandora"),
-    ("demeter", "Dih-meeter"),
-    ("hey demeter", "Hey dih-meeter"),
+const CANDIDATES: &[&[&str]] = &[
+    &["demeter"],
+    &["hey demeter"],
+    &["demeter", "hey demeter"],
+    &["demeter", "hey demeter", "dimeter", "hey dimeter"],
+    &["demeter", "hey demeter", "the meter", "hey the meter"],
 ];
 const TALK: &[&str] = &[
+    "The meter on the thermometer says it is one hundred and sixty five degrees.",
+    "What's the diameter of that cake pan, nine inches?",
+    "Hey, the meter maid is coming, so move the car.",
+    "Can you read the meter for me, please?",
+    "A decimeter is ten centimeters, and a kilometer is a thousand meters.",
+    "Did you meet her at the farmers market last week?",
+    "Hey, did you meet her new boyfriend yet?",
+    "She said to meet her at the bakery at noon.",
+    "The meat or the fish, what should we cook tonight?",
     "Apollo!",
     "Hey Apollo, come here!",
     "Apollo, sit. Good boy.",
@@ -85,42 +86,44 @@ fn wake_words() {
         .collect();
     let hours = talk.iter().map(|t| t.1.len()).sum::<usize>() as f32 / 16000.0 / 60.0;
     println!("WAKE {hours:.1} minutes of talk");
-    for (phrase, spoken) in CANDIDATES {
-        let mut said = Vec::new();
-        for text in [
-            format!("{spoken}."),
-            format!("{spoken}, add milk to the list."),
-        ] {
-            for speaker in SPEAKERS {
-                said.push(clip(&text, speaker));
-            }
-        }
-        for sensitivity in [Sensitivity::Medium, Sensitivity::High] {
-            let mut wake = WakeWord::new(&models, phrase, sensitivity).unwrap();
+    let said: Vec<(&str, Vec<Vec<f32>>)> = ["Dih-meeter", "Hey dih-meeter"]
+        .into_iter()
+        .map(|spoken| {
+            let clips = [
+                format!("{spoken}."),
+                format!("{spoken}, add milk to the list."),
+            ]
+            .iter()
+            .flat_map(|t| SPEAKERS.map(|s| clip(t, s)))
+            .collect();
+            (spoken, clips)
+        })
+        .collect();
+    for phrases in CANDIDATES {
+        for sensitivity in [Sensitivity::Low, Sensitivity::Medium, Sensitivity::High] {
+            let mut wake = WakeWord::any_of(&models, phrases, sensitivity).unwrap();
             let mut hears = |audio: &[f32]| {
                 wake.reset();
                 audio.chunks(1600).any(|c| wake.heard_in(c).is_some())
             };
-            let rates: Vec<String> = [-60.0, -20.0, -10.0]
-                .iter()
-                .map(|db| {
-                    let n = said
+            let mut line = String::new();
+            for (spoken, clips) in &said {
+                line += &format!("{spoken}:");
+                for db in [-60.0, -20.0, -10.0] {
+                    let n = clips
                         .iter()
                         .filter(|a| {
                             let mut a = a.to_vec();
-                            add_noise(&mut a, *db);
+                            add_noise(&mut a, db);
                             hears(&a)
                         })
                         .count();
-                    format!("{db}dB {n}/{}", said.len())
-                })
-                .collect();
+                    line += &format!(" {n}/{}", clips.len());
+                }
+                line += " ";
+            }
             let wrong: Vec<usize> = talk.iter().filter(|(_, a)| hears(a)).map(|t| t.0).collect();
-            println!(
-                "WAKE {phrase:12} {sensitivity:?}: {} | false {} {wrong:?}",
-                rates.join(", "),
-                wrong.len()
-            );
+            println!("WAKE {phrases:?} {sensitivity:?}: {line}| false {wrong:?}");
         }
     }
 }

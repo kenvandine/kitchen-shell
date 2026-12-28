@@ -52,9 +52,9 @@ client.
   swipe-from-edge goes back.
 * **Icons**: an emoji, a symbolic icon name, or an image path; if you don't
   set one, the site's favicon is used once it loads.
-* **Voice control** (optional): say "Hey Kitchen, add eggs and two cartons of
-  milk to the shopping list", or "set a pasta timer for ten minutes". Speech is processed on the device. See
-  [Voice control](#voice-control).
+* **Voice control** (optional): say "Hey Demeter, add eggs and two cartons of
+  milk to the shopping list", or "set a pasta timer for ten minutes". Speech
+  is processed on the device. See [Voice control](#voice-control).
 * **Live config**: `snap set` changes are validated and applied immediately,
   with no restart and no reload of sites that didn't change.
 
@@ -128,7 +128,8 @@ sudo snap set kitchen-shell \
   voice.enabled=true
 ```
 
-Say "Hey Kitchen", or tap **Speak** on the rail, and then for example:
+Say "Demeter" or "Hey Demeter" (dih-MEE-ter, the Greek goddess of the
+harvest), or tap **Speak** on the rail, and then for example:
 
 * "add eggs, bread and two cartons of milk to the shopping list"
 * "we're out of coffee"
@@ -152,7 +153,7 @@ Timers keep running if the service restarts, but a reboot loses them.
 | --- | --- | --- |
 | `shopping-list.url` | *(none)* | base URL of the app; its REST API is at `<url>/api/v1` |
 | `voice.enabled` | `false` | run the voice service |
-| `voice.wake-word` | `hey kitchen` | any English phrase of 6 letters or more. Two or three distinctive words work best |
+| `voice.wake-word` | `demeter` | any phrase of 6 letters or more; a "hey" in front is optional when you say it. Common English words are heard best: `hey kitchen` does very well, `calypso` hardly works |
 | `voice.wake-sensitivity` | `medium` | `low`, `medium` or `high`: raise it if it doesn't hear you, lower it if it wakes by itself |
 | `voice.input-device` | `auto` | ALSA device to record from |
 | `voice.output-device` | `auto` | ALSA device to speak through |
@@ -176,7 +177,7 @@ said isn't logged. Only the resulting change goes to the shopping list app.
 **How it works.** `kitchen-voice` is a separate service in the snap. It uses
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) to run a small keyword
 spotter all the time and, once woken, Silero voice activity detection,
-Moonshine speech-to-text and a Piper voice. Commands are matched against
+NVIDIA's Parakeet speech-to-text and a Piper voice. Commands are matched against
 patterns (`voice/src/skills/shopping/command.rs`), not a language model. The
 models add about 200 MB to the snap. Audio goes straight to ALSA through the
 `alsa` interface, since Ubuntu Core has no sound server; if you add one,

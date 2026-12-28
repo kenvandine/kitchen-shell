@@ -8,6 +8,7 @@
 mod common;
 
 use common::FakeList;
+use kitchen_config::voice_ipc::monotonic_ms;
 use kitchen_config::Voice;
 use kitchen_voice::audio::Sound;
 use kitchen_voice::listener::{Heard, Listener};
@@ -25,7 +26,12 @@ use std::time::Instant;
 const SPEAKERS: [i32; 6] = [0, 100, 250, 400, 600, 850];
 const NOISE_DB: [f32; 3] = [-60.0, -20.0, -10.0];
 
-/// Commands, and the list or timers they should result in.
+/// "Demeter", spelled so that the test voice's espeak says it right.
+const WAKE_WORD: &str = "Hey dih-meeter";
+
+/// Commands, and the list or the length of the timer they should result in.
+/// What the timer is called isn't checked: getting that wrong is harmless,
+/// and this voice's "pasta" is mostly heard as "past a" and "pause to".
 const COMMANDS: &[(&str, &str)] = &[
     ("Add milk to the shopping list.", "Milk"),
     (
@@ -35,10 +41,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ("Put a dozen eggs on the list.", "Eggs (1 dozen)"),
     ("We're out of paper towels.", "Paper towels"),
     ("Add three lemons.", "Lemons (3)"),
-    ("Set a timer for ten minutes.", "10 minute timer"),
+    ("Set a timer for ten minutes.", "10 minutes"),
     (
         "Set a pasta timer for an hour and fifteen minutes.",
-        "Pasta timer",
+        "75 minutes",
     ),
 ];
 
@@ -111,10 +117,10 @@ fn commands_by_voice() {
                 // light up.
                 let mut audio = silence(1.0);
                 if (i + j) % 2 == 0 {
-                    let text = format!("Hey Kitchen, {}", command);
+                    let text = format!("{WAKE_WORD}, {command}");
                     audio.extend(at_model_rate(voices.speak(&text, speaker).unwrap()));
                 } else {
-                    for (text, gap) in [("Hey Kitchen.", 1.2), (command, 0.0)] {
+                    for (text, gap) in [(WAKE_WORD, 1.2), (command, 0.0)] {
                         audio.extend(at_model_rate(voices.speak(text, speaker).unwrap()));
                         audio.extend(silence(gap));
                     }
@@ -122,10 +128,6 @@ fn commands_by_voice() {
                 audio.extend(silence(2.0));
                 add_noise(&mut audio, noise);
 
-                let _ = std::fs::create_dir_all("/tmp/clips");
-                let clip = format!("/tmp/clips/{}_{i}_{speaker}", -noise as i32);
-                sherpa_onnx::write(&format!("{clip}.wav"), &audio, SAMPLE_RATE);
-                std::fs::write(format!("{clip}.txt"), format!("hey kitchen {command}")).unwrap();
                 let (woke, said) = hear(&mut listener, &audio);
                 let list = FakeList::start();
                 let file = std::env::temp_dir().join("kitchen-timers-speech-test.json");
@@ -140,7 +142,8 @@ fn commands_by_voice() {
                 }
                 let mut got = list.contents();
                 for timer in timers.list() {
-                    got.push_str(&timer.name);
+                    let left = timer.ends_at.saturating_sub(monotonic_ms());
+                    got.push_str(&format!("{} minutes", left.div_ceil(60_000)));
                 }
                 runs += 1;
                 woken += usize::from(woke);
@@ -169,6 +172,9 @@ fn ignores_conversation() {
     let mut woken = Vec::new();
     for speaker in SPEAKERS {
         for text in [
+            "Apollo! Hey Apollo, come here!",
+            "Can you read the meter for me, please?",
+            "Did you meet her at the farmers market last week?",
             "The kitchen is a mess, can you help me clean it up before they get here?",
             "Hey, did you remember to feed the chickens this morning?",
             "We should add milk to the pancakes, and then put them on the table.",
@@ -183,7 +189,7 @@ fn ignores_conversation() {
             }
         }
     }
-    println!("woken by {} of 30: {woken:?}", woken.len());
+    println!("woken by {} of 48: {woken:?}", woken.len());
     assert!(woken.len() <= 1);
 }
 

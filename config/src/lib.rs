@@ -107,7 +107,7 @@ impl Default for Voice {
     fn default() -> Self {
         Voice {
             enabled: false,
-            wake_word: "hey kitchen".into(),
+            wake_word: "demeter".into(),
             wake_sensitivity: Sensitivity::default(),
             input_device: "auto".into(),
             output_device: "auto".into(),
@@ -614,7 +614,7 @@ mod tests {
     fn voice_is_off_until_asked_for() {
         let c = cfg(json!({})).unwrap();
         assert!(!c.voice.enabled);
-        assert_eq!(c.voice.wake_word, "hey kitchen");
+        assert_eq!(c.voice.wake_word, "demeter");
         assert_eq!(c.shopping_list.url, None);
     }
 

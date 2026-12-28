@@ -99,14 +99,18 @@ const PATTERNS: &[(Kind, &str)] = &[
         Kind::Remove,
         r"(?:we|i) don't need(?: any)?(?: more)? (.+?)(?: any ?more)?",
     ),
-    // "at" and "had" are how "add" gets misheard; with the list named at
+    // "at", "by" and "had" are how "add" gets misheard; with the list named at
     // the end there's no doubt about what was meant.
     (
         Kind::Add,
-        r"(?:add|at|had|ad|put|stick|write|get) (.+?) (?:to|on|onto|in|into) LIST",
+        r"(?:i )?(?:add|at|had|ad|by|put|stick|write|get) (.+?) (?:to|on|onto|in|into) LIST",
     ),
     (Kind::Add, r"add to LIST,? (.+)"),
     (Kind::Add, r"add (.+)"),
+    (
+        Kind::Add,
+        r"(?:i )?(?:at|had|ad|by) ((?:a|an|two|three|four|five|six|seven|eight|nine|ten|twelve|\d+) .+)",
+    ),
     (
         Kind::Add,
         r"(?:we|i)(?: also)? need(?: to (?:buy|get|pick up))? (.+)",
@@ -119,9 +123,9 @@ const PATTERNS: &[(Kind, &str)] = &[
     (Kind::Add, r"(?:buy|pick up) (.+)"),
 ];
 
-/// "Less" and "lift" are what "list" gets heard as, after "shopping".
-const LIST: &str =
-    r"(?:(?:the|my|our|a) )?(?:(?:shopping|grocery|groceries)[ -](?:lists?|less|lift)|list)";
+/// "Less" and "lift" are what "list" gets heard as, after "shopping", which
+/// itself can turn into "shop in" or "shop and".
+const LIST: &str = r"(?:(?:the|my|our|a) )?(?:(?:shopping|shop in|shop and|grocery|groceries)[ -](?:lists?|less|lift)|list)";
 
 static COMPILED: LazyLock<Vec<(Kind, Regex)>> = LazyLock::new(|| {
     PATTERNS
@@ -427,6 +431,8 @@ mod tests {
             "put milk on the list",
             "at milk to the shopping list",
             "had milk to the shopping-less",
+            "add milk to the shop in list",
+            "i add milk to the shopping list",
             "add to the shopping list, milk",
             "we need milk",
             "we need to buy milk",
@@ -437,6 +443,13 @@ mod tests {
             "buy milk",
         ] {
             assert_eq!(parse(said), add(&[("", "Milk")]), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn misheard_with_a_quantity() {
+        for said in ["at three lemons", "i had three lemons", "by 3 lemons"] {
+            assert_eq!(parse(said), add(&[("3", "Lemons")]), "{said:?}");
         }
     }
 

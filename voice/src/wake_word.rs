@@ -20,15 +20,24 @@ pub struct WakeWord {
 }
 
 impl WakeWord {
+    /// Listens for `phrase`, with or without a "hey" in front.
     pub fn new(models: &Models, phrase: &str, sensitivity: Sensitivity) -> Result<Self, String> {
+        let hey = format!("hey {phrase}");
+        match phrase.starts_with("hey ") {
+            true => Self::any_of(models, &[phrase], sensitivity),
+            false => Self::any_of(models, &[phrase, &hey], sensitivity),
+        }
+    }
+
+    pub fn any_of(
+        models: &Models,
+        phrases: &[&str],
+        sensitivity: Sensitivity,
+    ) -> Result<Self, String> {
         let vocabulary = std::fs::read(models.file("wake-word/bpe.model")?)
             .map_err(|e| e.to_string())
             .and_then(|bytes| Vocabulary::parse(&bytes))
             .map_err(|e| format!("can't read the wake word vocabulary: {e}"))?;
-        let tokens = vocabulary
-            .split(phrase)
-            .ok_or_else(|| format!("can't listen for {phrase:?}"))?;
-
         // The boost makes the phrase easier to match, the threshold is how
         // sure the model has to be.
         let (boost, threshold) = match sensitivity {
@@ -36,8 +45,17 @@ impl WakeWord {
             Sensitivity::Medium => (1.5, 0.2),
             Sensitivity::High => (2.5, 0.1),
         };
+        let keywords = phrases
+            .iter()
+            .map(|phrase| {
+                let tokens = vocabulary
+                    .split(phrase)
+                    .ok_or_else(|| format!("can't listen for {phrase:?}"))?;
+                Ok(format!("{} :{boost} #{threshold}", tokens.join(" ")))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let mut config = KeywordSpotterConfig {
-            keywords_buf: Some(format!("{} :{boost} #{threshold}", tokens.join(" "))),
+            keywords_buf: Some(keywords.join("\n")),
             ..Default::default()
         };
         let model = &mut config.model_config;

@@ -382,7 +382,10 @@ fn parse(said: &str, running: bool, ringing: bool) -> Option<Command> {
     }
 
     // "Timer" is sometimes heard as "time": fine if there's a duration.
-    let setting = matches!(first, "set" | "start" | "make" | "create" | "begin");
+    let setting = matches!(
+        first,
+        "set" | "said" | "start" | "make" | "create" | "begin"
+    );
     if timer || setting && duration.is_some() && mentions(&["time"]) {
         let (before, after) = match duration {
             Some((_, start, end)) => (&words[..start], &words[end..]),
@@ -405,6 +408,9 @@ fn label(words: &[&str]) -> String {
             !matches!(
                 *w,
                 "set"
+                    | "said" // "set", misheard
+                    | "sat"
+                    | "then"
                     | "start"
                     | "make"
                     | "create"
@@ -473,10 +479,10 @@ fn label(words: &[&str]) -> String {
 fn find_duration(words: &[&str]) -> Option<(Duration, usize, usize)> {
     (0..words.len()).find_map(|start| {
         let (mut seconds, mut used) = time_span(&words[start..])?;
-        // "one hour and thirty minutes"
+        // "one hour and thirty minutes", or "in thirty minutes" to the ear
         loop {
             let rest = &words[start + used..];
-            let and = usize::from(rest.first() == Some(&"and"));
+            let and = usize::from(matches!(rest.first(), Some(&("and" | "in"))));
             match time_span(&rest[and.min(rest.len())..]) {
                 Some((more, n)) => {
                     seconds += more;
@@ -605,6 +611,9 @@ mod tests {
             ("set a timer for 1 hour, 30 minutes", "", 90.0),
             ("set a timer for two and a half minutes", "", 2.5),
             ("set a timer for a quarter of an hour", "", 15.0),
+            ("said a timer for ten minutes", "", 10.0),
+            ("then a timer for ten minutes", "", 10.0),
+            ("set a timer for an hour in fifteen minutes", "", 75.0),
             ("set a pasta timer for ten minutes", "pasta", 10.0),
             ("set a ten minute pasta timer", "pasta", 10.0),
             ("set a ten minute timer for the pasta", "pasta", 10.0),
