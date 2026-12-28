@@ -10,11 +10,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libespeak-ng-dev pkg-config
-      - run: |
-          N=sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2
-          curl -fsSL -o /tmp/p.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$N
-          H=$(sha256sum /tmp/p.tar.bz2 | cut -d' ' -f1); echo "SHA $H"; tar -tvjf /tmp/p.tar.bz2
-          sed -i "s/TBD/$H/" voice/fetch-models.sh
       - run: voice/fetch-models.sh --test voice-models
       - run: cargo test --release -p kitchen-voice --test wake_words -- --ignored --nocapture
   stt:
@@ -24,10 +19,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libespeak-ng-dev pkg-config
-      - run: |
-          N=sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2
-          curl -fsSL -o /tmp/p.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$N
-          sed -i "s/TBD/$(sha256sum /tmp/p.tar.bz2 | cut -d' ' -f1)/" voice/fetch-models.sh
       - run: voice/fetch-models.sh --test voice-models
       - run: cargo test --release -p kitchen-voice --test speech -- --ignored --nocapture --test-threads=1
       - if: always()

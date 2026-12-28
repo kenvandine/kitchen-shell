@@ -41,9 +41,11 @@ download() {
 # unpack <release>/<archive> <sha256>, to $TMP/model
 unpack() {
     download "$1" "$2"
-    rm -rf "$TMP/model"
-    mkdir "$TMP/model"
-    tar -xjf "$TMP/file" -C "$TMP/model" --strip-components=1
+    rm -rf "$TMP/model" "$TMP/unpacked"
+    mkdir "$TMP/unpacked"
+    tar -xjf "$TMP/file" -C "$TMP/unpacked"
+    # Each has everything in one directory.
+    mv "$TMP"/unpacked/*/ "$TMP/model"
 }
 
 # voice <archive> <sha256> <directory>: a Piper voice
@@ -68,7 +70,7 @@ download asr-models/silero_vad.onnx \
 cp "$TMP/file" "$OUT/silero_vad.onnx"
 
 unpack asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2 \
-    TBD
+    f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b
 mkdir -p "$OUT/speech-to-text"
 for part in encoder decoder joiner; do
     cp "$TMP"/model/$part*.onnx "$OUT/speech-to-text/$part.onnx"
