@@ -125,7 +125,7 @@ const PATTERNS: &[(Kind, &str)] = &[
 
 /// "Less" and "lift" are what "list" gets heard as, after "shopping", which
 /// itself can turn into "shop in" or "shop and".
-const LIST: &str = r"(?:(?:the|my|our|a) )?(?:(?:shopping|shop in|shop and|grocery|groceries)[ -](?:lists?|less|lift)|list)";
+const LIST: &str = r"(?:(?:the|my|our|a) )?(?:(?:shopping|chopping|shop in|shop and|grocery|groceries)[ -](?:lists?|less|lift)|list)";
 
 static COMPILED: LazyLock<Vec<(Kind, Regex)>> = LazyLock::new(|| {
     PATTERNS
