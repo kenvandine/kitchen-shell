@@ -5,7 +5,7 @@
 //!   kitchen-voice say <text>      speak
 //!   kitchen-voice do <command>    have the running service act on a command
 
-use kitchen_config::voice_ipc::{self, Message, State, Status};
+use kitchen_config::voice_ipc::{self, Message, State, Status, VOLUMES};
 use kitchen_config::Config;
 use kitchen_voice::audio::{self, Microphone};
 use kitchen_voice::listener::{Heard, Listener};
@@ -86,7 +86,10 @@ fn devices() {
 
 fn say(text: &str) -> Result<(), String> {
     let config = read_config()?;
-    let sound = Synthesizer::new(&Models::locate(), VOICE)?.speak(text, 0)?;
+    let sound = Synthesizer::new(&Models::locate(), VOICE)?
+        .speak(text, 0)?
+        .loud()
+        .at_volume(read_volume());
     audio::play(&config.voice.output_device, &sound)
 }
 
@@ -124,6 +127,7 @@ enum Event {
     Listen,
     Cancel,
     StopTimer(u32),
+    Volume(u8),
     /// Typed rather than spoken.
     Command(Utterance),
     ConfigChanged,
@@ -137,6 +141,7 @@ fn run() -> Result<(), String> {
     let status = StatusServer::start(
         &voice_ipc::socket_path(),
         Status::new(State::Unavailable, "Voice control is starting"),
+        read_volume(),
         move |line| {
             let _ = match line {
                 voice_ipc::LISTEN => from_shell.send(Event::Listen),
@@ -147,6 +152,10 @@ fn run() -> Result<(), String> {
                     }
                     Some((voice_ipc::STOP_TIMER, id)) => match id.parse() {
                         Ok(id) => from_shell.send(Event::StopTimer(id)),
+                        Err(_) => Ok(()),
+                    },
+                    Some((voice_ipc::VOLUME, percent)) => match percent.parse() {
+                        Ok(percent) => from_shell.send(Event::Volume(percent)),
                         Err(_) => Ok(()),
                     },
                     _ => Ok(()),
@@ -162,7 +171,7 @@ fn run() -> Result<(), String> {
         true => Some(Synthesizer::new(&models, VOICE)?),
         false => None,
     };
-    let player = Player::new(&config.voice.output_device);
+    let player = Player::new(&config.voice.output_device, read_volume());
     // Timers outlive a restart of the service, which any change to its
     // settings causes, but not of the device.
     let timers = Timers::load(voice_ipc::runtime_dir().join("kitchen-timers.json"));
@@ -173,7 +182,7 @@ fn run() -> Result<(), String> {
     watch_config(config, events);
 
     let say = |text: &str| match synthesizer.as_ref().map(|s| s.speak(text, 0)) {
-        Some(Ok(sound)) => player.play(sound),
+        Some(Ok(sound)) => player.play(sound.loud()),
         Some(Err(e)) => eprintln!("kitchen-voice: can't speak: {e}"),
         None => {}
     };
@@ -245,6 +254,19 @@ fn run() -> Result<(), String> {
                 timers.stop(id);
                 None
             }
+            Event::Volume(volume) => {
+                let volume = volume.clamp(*VOLUMES.start(), *VOLUMES.end());
+                if let Err(e) = std::fs::write(volume_file(), volume.to_string()) {
+                    eprintln!("kitchen-voice: can't save the volume: {e}");
+                }
+                player.set_volume(volume);
+                status.set_volume(volume);
+                // So you can hear how loud that is.
+                if !listener.is_recording() {
+                    player.play(chime());
+                }
+                None
+            }
             Event::Command(said) => {
                 listener.stop();
                 Some(said)
@@ -310,6 +332,24 @@ fn watch_config(config: Config, events: Sender<Event>) {
             return;
         }
     });
+}
+
+/// Set on the screen rather than with `snap set`, so kept apart from the
+/// configuration.
+fn volume_file() -> PathBuf {
+    std::env::var_os("SNAP_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join("volume")
+}
+
+fn read_volume() -> u8 {
+    const DEFAULT: u8 = 80;
+    std::fs::read_to_string(volume_file())
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .filter(|v| VOLUMES.contains(v))
+        .unwrap_or(DEFAULT)
 }
 
 /// Where the configure hook writes the normalized config; same as the shell.

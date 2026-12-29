@@ -12,6 +12,41 @@ pub struct Sound {
     pub rate: u32,
 }
 
+impl Sound {
+    /// Louder or quieter: `volume` is a percentage. Ears work in decibels,
+    /// so each 10% is 3 dB.
+    pub fn at_volume(mut self, volume: u8) -> Sound {
+        let gain = 10f32.powf((f32::from(volume) - 100.0) * 0.3 / 20.0);
+        self.samples.iter_mut().for_each(|s| *s *= gain);
+        self
+    }
+
+    /// As loud as speech can be without sounding squashed. Voices are
+    /// recorded with room to spare, which small speakers can't afford.
+    pub fn loud(mut self) -> Sound {
+        const LOUDNESS: f32 = 0.22;
+        const KNEE: f32 = 0.7;
+        let (mut sum, mut n) = (0.0, 0);
+        for s in self.samples.iter().filter(|s| s.abs() > 0.01) {
+            sum += s * s;
+            n += 1;
+        }
+        if n == 0 {
+            return self;
+        }
+        let gain = (LOUDNESS / (sum / n as f32).sqrt()).min(8.0);
+        for s in &mut self.samples {
+            let louder = *s * gain;
+            let over = louder.abs() - KNEE;
+            *s = match over > 0.0 {
+                true => (KNEE + (1.0 - KNEE) * (over / (1.0 - KNEE)).tanh()).copysign(louder),
+                false => louder,
+            };
+        }
+        self
+    }
+}
+
 /// Samples per read: 100 ms.
 const CHUNK: usize = SAMPLE_RATE as usize / 10;
 
@@ -72,11 +107,16 @@ pub fn play(device: &str, sound: &Sound) -> Result<(), String> {
     let pcm = PCM::new(&name, Direction::Playback, false).map_err(explain)?;
     // Stereo: HDMI outputs often refuse anything less.
     configure(&pcm, sound.rate, 2).map_err(explain)?;
+    let buffer = pcm.get_params().map_err(explain)?.0 as usize;
     let samples: Vec<i16> = sound
         .samples
         .iter()
         .map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
         .flat_map(|s| [s, s])
+        // Once this silence has gone into the buffer, the sound itself has
+        // come out of it. Draining would be the usual way to wait for that,
+        // but on the Pi's HDMI outputs it fails and cuts short sounds off.
+        .chain(std::iter::repeat_n(0, buffer * 2))
         .collect();
     let io = pcm.io_i16().map_err(explain)?;
     let mut rest = &samples[..];
@@ -86,7 +126,7 @@ pub fn play(device: &str, sound: &Sound) -> Result<(), String> {
             Err(e) => pcm.try_recover(e, true).map_err(explain)?,
         }
     }
-    pcm.drain().map_err(explain)
+    pcm.drop().map_err(explain)
 }
 
 fn configure(pcm: &PCM, rate: u32, channels: u32) -> alsa::Result<()> {
@@ -165,4 +205,37 @@ fn resolve(device: &str, direction: Direction) -> Result<String, String> {
             Direction::Capture => "no microphone found".into(),
             Direction::Playback => "no speaker found".into(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sound(samples: Vec<f32>) -> Sound {
+        Sound {
+            samples,
+            rate: 22_050,
+        }
+    }
+
+    fn peak(sound: &Sound) -> f32 {
+        sound.samples.iter().fold(0.0, |max, s| s.abs().max(max))
+    }
+
+    #[test]
+    fn volume() {
+        assert_eq!(peak(&sound(vec![0.5]).at_volume(100)), 0.5);
+        let quieter = peak(&sound(vec![0.5]).at_volume(80));
+        assert!((quieter - 0.25).abs() < 0.01, "{quieter}");
+    }
+
+    #[test]
+    fn loud_but_never_clipped() {
+        let wave = |peak: f32| (0..2205).map(|i| peak * (i as f32 * 0.1).sin()).collect();
+        assert!(peak(&sound(wave(0.05)).loud()) > 0.25);
+        let mut spiky: Vec<f32> = wave(0.05);
+        spiky[100] = 0.9;
+        assert!(peak(&sound(spiky).loud()) <= 1.0);
+        assert_eq!(peak(&sound(vec![0.0; 10]).loud()), 0.0);
+    }
 }

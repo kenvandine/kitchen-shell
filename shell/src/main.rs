@@ -19,6 +19,7 @@
 mod timers;
 mod ui;
 mod voice;
+mod volume;
 
 use gtk::prelude::*;
 use gtk4 as gtk;

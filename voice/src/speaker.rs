@@ -4,7 +4,8 @@ use crate::audio::{self, Sound};
 use crate::models::Models;
 use crate::phonemes::phonemize;
 use sherpa_onnx::{GenerationConfig, OfflineTts, OfflineTtsConfig};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc};
 
 pub struct Synthesizer(OfflineTts);
 
@@ -43,7 +44,10 @@ impl Synthesizer {
 }
 
 /// Plays sounds one after another, in the background.
-pub struct Player(mpsc::Sender<Request>);
+pub struct Player {
+    requests: mpsc::Sender<Request>,
+    volume: Arc<AtomicU8>,
+}
 
 enum Request {
     Play(Sound),
@@ -51,13 +55,16 @@ enum Request {
 }
 
 impl Player {
-    pub fn new(device: &str) -> Self {
+    pub fn new(device: &str, volume: u8) -> Self {
         let device = device.to_string();
+        let shared = Arc::new(AtomicU8::new(volume));
+        let volume = shared.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             for request in rx {
                 match request {
                     Request::Play(sound) => {
+                        let sound = sound.at_volume(volume.load(Ordering::Relaxed));
                         if let Err(e) = audio::play(&device, &sound) {
                             eprintln!("kitchen-voice: can't play sound: {e}");
                         }
@@ -66,17 +73,25 @@ impl Player {
                 }
             }
         });
-        Player(tx)
+        Player {
+            requests: tx,
+            volume: shared,
+        }
+    }
+
+    /// From the next sound on.
+    pub fn set_volume(&self, volume: u8) {
+        self.volume.store(volume, Ordering::Relaxed);
     }
 
     pub fn play(&self, sound: Sound) {
-        let _ = self.0.send(Request::Play(sound));
+        let _ = self.requests.send(Request::Play(sound));
     }
 
     /// Wait until everything has been played.
     pub fn finish(&self) {
         let (tx, rx) = mpsc::channel();
-        if self.0.send(Request::Done(tx)).is_ok() {
+        if self.requests.send(Request::Done(tx)).is_ok() {
             let _ = rx.recv();
         }
     }
@@ -84,13 +99,13 @@ impl Player {
 
 /// Two soft rising notes: "go ahead".
 pub fn chime() -> Sound {
-    notes(&[660.0, 880.0], 0.09, 0.15)
+    notes(&[660.0, 880.0], 0.09, 0.3)
 }
 
 /// A timer going off: three insistent beeps, twice.
 pub fn alarm() -> Sound {
     const BEEPS: [f32; 4] = [988.0, 988.0, 988.0, 0.0];
-    notes(&[BEEPS, BEEPS].concat(), 0.13, 0.5)
+    notes(&[BEEPS, BEEPS].concat(), 0.13, 0.9)
 }
 
 /// Notes (0 Hz is a rest) of `length` seconds each.

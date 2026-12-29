@@ -136,6 +136,7 @@ impl Shell {
         let voice = VoicePanel::new();
         rail.append(&voice.timers.rail);
         rail.append(&voice.button);
+        rail.append(&voice.volume.button);
         rail.append(&back_button);
         rail.append(&reload_button);
 
@@ -201,6 +202,7 @@ impl Shell {
         let content = gtk::Overlay::new();
         content.set_child(Some(&body));
         content.add_overlay(&voice.banner);
+        content.add_overlay(&voice.volume.card);
         content.add_overlay(&voice.timers.card);
 
         let window = adw::ApplicationWindow::builder()

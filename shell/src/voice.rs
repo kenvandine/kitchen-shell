@@ -12,6 +12,7 @@ use gtk4 as gtk;
 use kitchen_config::voice_ipc::{self, Message, State, Status};
 
 use crate::timers::TimerPanel;
+use crate::volume::VolumePanel;
 
 /// The service might still be starting, or restarting with new settings.
 const RECONNECT: Duration = Duration::from_secs(3);
@@ -23,6 +24,7 @@ pub struct VoicePanel {
     pub button: gtk::Button,
     pub banner: gtk::Revealer,
     pub timers: Rc<TimerPanel>,
+    pub volume: Rc<VolumePanel>,
     icon: gtk::Image,
     label: gtk::Label,
     /// The task following the service, while voice control is enabled.
@@ -63,6 +65,7 @@ impl VoicePanel {
             button,
             banner,
             timers: TimerPanel::new(),
+            volume: VolumePanel::new(),
             icon,
             label,
             follower: RefCell::new(None),
@@ -74,6 +77,11 @@ impl VoicePanel {
             #[weak]
             panel,
             move |id| panel.send(&format!("{} {id}", voice_ipc::STOP_TIMER))
+        ));
+        panel.volume.connect_change(glib::clone!(
+            #[weak]
+            panel,
+            move |volume| panel.send(&format!("{} {volume}", voice_ipc::VOLUME))
         ));
         panel.button.connect_clicked(glib::clone!(
             #[weak]
@@ -89,6 +97,7 @@ impl VoicePanel {
             return;
         }
         self.button.set_visible(enabled);
+        self.volume.button.set_visible(enabled);
         if enabled {
             let follower = glib::spawn_future_local(glib::clone!(
                 #[strong(rename_to = panel)]
@@ -103,6 +112,7 @@ impl VoicePanel {
             self.connection.take();
             self.banner.set_reveal_child(false);
             self.timers.show(vec![]);
+            self.volume.close();
         }
     }
 
@@ -126,6 +136,7 @@ impl VoicePanel {
             match serde_json::from_str(&line) {
                 Ok(Message::Status(status)) => self.show(&status),
                 Ok(Message::Timers(timers)) => self.timers.show(timers),
+                Ok(Message::Volume(volume)) => self.volume.show(volume),
                 Err(e) => eprintln!("kitchen-shell: voice: {e}"),
             }
         }
@@ -162,6 +173,10 @@ impl VoicePanel {
             State::Unavailable if !status.text.is_empty() => Some(&status.text),
             _ => None,
         });
+        // Without a service there's nobody to tell. Without a microphone
+        // there still is.
+        let connected = self.connection.borrow().is_some();
+        self.volume.button.set_sensitive(connected);
         let listening = status.state == State::Listening;
         for widget in [
             self.button.upcast_ref::<gtk::Widget>(),

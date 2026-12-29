@@ -145,3 +145,33 @@
   min-height: 72px;
   font-size: 24px;
 }
+
+.volume-card {
+  margin: 32px;
+  padding: 20px 28px;
+  min-width: 760px;
+  border-radius: 9999px;
+  background-color: @dialog_bg_color;
+  color: @dialog_fg_color;
+  box-shadow: 0 4px 20px alpha(black, 0.45);
+}
+
+.volume-card button {
+  min-width: 72px;
+  min-height: 72px;
+}
+
+.volume-card scale trough {
+  min-height: 14px;
+}
+
+.volume-card scale slider {
+  min-width: 44px;
+  min-height: 44px;
+  margin: -16px;
+}
+
+.volume-percent {
+  font-size: 28px;
+  font-feature-settings: "tnum";
+}

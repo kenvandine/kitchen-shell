@@ -3,7 +3,7 @@
 //! The service listens on a Unix socket in the snap's runtime directory.
 //! It sends each client one JSON [`Message`] per line, starting with the
 //! current state of things; clients send the plain-text lines [`LISTEN`],
-//! [`CANCEL`], [`STOP_TIMER`] and [`DO`].
+//! [`CANCEL`], [`STOP_TIMER`], [`VOLUME`] and [`DO`].
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -16,6 +16,13 @@ pub const CANCEL: &str = "cancel";
 /// ringing.
 pub const STOP_TIMER: &str = "stop-timer";
 
+/// Followed by a space and a percentage, of [`VOLUMES`].
+pub const VOLUME: &str = "volume";
+
+/// There's no silence: a timer that can't be heard is worse than none.
+/// Replies can be turned off with `voice.spoken-replies`.
+pub const VOLUMES: std::ops::RangeInclusive<u8> = 10..=100;
+
 /// Followed by a space and a command: act on it as if it had been said.
 pub const DO: &str = "do";
 
@@ -25,6 +32,8 @@ pub enum Message {
     Status(Status),
     /// All timers, whenever any of them changes.
     Timers(Vec<Timer>),
+    /// How loud the service is, in percent.
+    Volume(u8),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

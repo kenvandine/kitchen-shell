@@ -145,6 +145,11 @@ The wake word and the command can be one sentence. What was heard and the
 reply appear at the bottom of the screen, and the reply is spoken. If a name
 fits several items it asks which one you mean, and listens for the answer.
 
+**Volume** on the rail sets how loud replies, chimes and alarms are, from 10 to
+100%. There's no silence, so that a timer is never missed; for replies on
+screen only, set `voice.spoken-replies=false`. If 100% isn't enough, turn up
+the screen or speaker itself.
+
 Timers are built in and need no server. Each has a countdown on the rail; tap
 it to cancel. When one goes off it sounds an alarm, and a card with a Stop
 button comes up over whatever is on screen. An alarm gives up after 5 minutes.

@@ -14,6 +14,7 @@ pub struct StatusServer(Arc<Mutex<Shared>>);
 struct Shared {
     status: Status,
     timers: Vec<Timer>,
+    volume: u8,
     clients: Vec<UnixStream>,
 }
 
@@ -23,6 +24,7 @@ impl StatusServer {
     pub fn start(
         path: &Path,
         status: Status,
+        volume: u8,
         on_line: impl Fn(&str) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         if let Some(dir) = path.parent() {
@@ -34,6 +36,7 @@ impl StatusServer {
         let shared = Arc::new(Mutex::new(Shared {
             status,
             timers: Vec::new(),
+            volume,
             clients: Vec::new(),
         }));
         let server = StatusServer(shared.clone());
@@ -50,6 +53,7 @@ impl StatusServer {
                     let now = [
                         Message::Status(shared.status.clone()),
                         Message::Timers(shared.timers.clone()),
+                        Message::Volume(shared.volume),
                     ];
                     if now.iter().any(|m| send(&mut client, m).is_err()) {
                         continue;
@@ -73,6 +77,12 @@ impl StatusServer {
             shared.status = status.clone();
             shared.tell_everyone(&Message::Status(status));
         }
+    }
+
+    pub fn set_volume(&self, volume: u8) {
+        let mut shared = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        shared.volume = volume;
+        shared.tell_everyone(&Message::Volume(volume));
     }
 
     pub fn set_timers(&self, timers: Vec<Timer>) {
@@ -107,7 +117,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("kitchen-voice-{}.sock", std::process::id()));
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let server = StatusServer::start(&path, Status::new(State::Idle, ""), move |line| {
+        let server = StatusServer::start(&path, Status::new(State::Idle, ""), 80, move |line| {
             tx.lock().unwrap().send(line.to_string()).unwrap();
         })
         .unwrap();
@@ -118,6 +128,7 @@ mod tests {
             || -> Message { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
         assert_eq!(next(), Message::Status(Status::new(State::Idle, "")));
         assert_eq!(next(), Message::Timers(vec![]));
+        assert_eq!(next(), Message::Volume(80));
         let thinking = Status::new(State::Thinking, "add milk");
         server.set(thinking.clone());
         assert_eq!(next(), Message::Status(thinking));
@@ -129,6 +140,9 @@ mod tests {
         }];
         server.set_timers(timers.clone());
         assert_eq!(next(), Message::Timers(timers));
+
+        server.set_volume(50);
+        assert_eq!(next(), Message::Volume(50));
 
         client.write_all(b"listen\n").unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "listen");
