@@ -58,19 +58,23 @@ pub struct Microphone {
 }
 
 impl Microphone {
-    pub fn open(device: &str) -> Result<Self, String> {
+    /// `volume` is the percentage to set the microphone's own volume to.
+    pub fn open(device: &str, volume: Option<u8>) -> Result<Self, String> {
         let name = resolve(device, Direction::Capture)?;
         let explain = |e: alsa::Error| format!("can't record from {name}: {e}");
-        let pcm = PCM::new(&name, Direction::Capture, false).map_err(explain)?;
 
+        // What the hardware can do has to be asked before opening it to
+        // record: it's busy after that.
+        let hardware = Hardware::of(&name);
         // Arrays with their own processing put the cleaned-up voice in the
         // first channel, so take that one. Left to itself ALSA would mix
         // the raw microphones in.
-        let channels = native_channels(&name).unwrap_or(1);
+        let channels = hardware.channels.unwrap_or(1);
         // Cheap USB microphones only do 48 kHz. ALSA would convert that, but
         // without filtering, so hiss above what 16 kHz can hold ends up
         // on top of the speech.
-        let rate = native_rate(&name).unwrap_or(SAMPLE_RATE as u32);
+        let rate = hardware.rate.unwrap_or(SAMPLE_RATE as u32);
+        let pcm = PCM::new(&name, Direction::Capture, false).map_err(explain)?;
         configure(&pcm, rate, channels).map_err(explain)?;
         let resampler = match rate == SAMPLE_RATE as u32 {
             true => None,
@@ -81,9 +85,7 @@ impl Microphone {
         };
         pcm.start().map_err(explain)?;
         eprintln!("kitchen-voice: listening on {name} ({channels} channel(s), {rate} Hz)");
-        for gain in capture_gains(&name) {
-            eprintln!("kitchen-voice: microphone setting: {gain}");
-        }
+        set_capture_volume(&name, volume);
         Ok(Microphone {
             pcm,
             channels: channels as usize,
@@ -162,47 +164,90 @@ fn configure(pcm: &PCM, rate: u32, channels: u32) -> alsa::Result<()> {
 }
 
 /// The device behind a `plughw:` one, which converts nothing.
-fn hardware(name: &str) -> Option<&str> {
+fn hardware_name(name: &str) -> Option<&str> {
     name.strip_prefix("plug").filter(|n| n.starts_with("hw:"))
 }
 
-/// The fewest channels a `plughw:` device really records.
-fn native_channels(name: &str) -> Option<u32> {
-    let pcm = PCM::new(hardware(name)?, Direction::Capture, true).ok()?;
-    let channels = HwParams::any(&pcm).ok()?.get_channels_min().ok();
-    channels
+/// What a `plughw:` microphone does by itself, as far as that's known.
+#[derive(Default)]
+struct Hardware {
+    /// The fewest it records.
+    channels: Option<u32>,
+    /// Our rate if it can do that, or else one it can do.
+    rate: Option<u32>,
 }
 
-/// The rate to record from a `plughw:` device at: ours if it can, or else
-/// one it can do.
-fn native_rate(name: &str) -> Option<u32> {
-    let pcm = PCM::new(hardware(name)?, Direction::Capture, true).ok()?;
-    let params = HwParams::any(&pcm).ok()?;
-    [SAMPLE_RATE as u32, 48_000, 44_100]
-        .into_iter()
-        .find(|rate| params.test_rate(*rate).is_ok())
+impl Hardware {
+    fn of(name: &str) -> Hardware {
+        let Some(name) = hardware_name(name) else {
+            return Hardware::default();
+        };
+        let pcm = match PCM::new(name, Direction::Capture, true) {
+            Ok(pcm) => pcm,
+            Err(e) => {
+                eprintln!("kitchen-voice: can't tell what {name} can do: {e}");
+                return Hardware::default();
+            }
+        };
+        let Ok(params) = HwParams::any(&pcm) else {
+            return Hardware::default();
+        };
+        Hardware {
+            channels: params.get_channels_min().ok(),
+            rate: [SAMPLE_RATE as u32, 48_000, 44_100]
+                .into_iter()
+                .find(|rate| params.test_rate(*rate).is_ok()),
+        }
+    }
 }
 
-/// What the microphone's own volume is set to. For the log: too low is a
-/// common reason not to be heard.
-fn capture_gains(name: &str) -> Vec<String> {
-    let card = hardware(name).and_then(|n| n.split(',').next());
+/// Many USB microphones start out at their lowest volume, and Core has
+/// nothing else to change that with.
+const LOWEST_VOLUME: u8 = 70;
+
+/// Set the microphone's own volume to a percentage. Without one, only raise
+/// it if it's low: an array may come with a carefully chosen one.
+fn set_capture_volume(name: &str, percentage: Option<u8>) {
+    let card = hardware_name(name).and_then(|n| n.split(',').next());
     let Some(mixer) = card.and_then(|card| Mixer::new(card, true).ok()) else {
-        return Vec::new();
+        return;
     };
-    mixer
-        .iter()
-        .filter_map(Selem::new)
-        .filter(|control| control.has_capture_volume())
-        .filter_map(|control| {
-            let volume = control.get_capture_volume(SelemChannelId::mono()).ok()?;
-            let (_, most) = control.get_capture_volume_range();
-            let db = control.get_capture_vol_db(SelemChannelId::mono()).ok()?;
-            let id = control.get_id();
-            let name = id.get_name().ok()?;
-            Some(format!("{name} {volume} of {most} ({:.1} dB)", db.to_db()))
-        })
-        .collect()
+    for control in mixer.iter().filter_map(Selem::new) {
+        if !control.has_capture_volume() {
+            continue;
+        }
+        let id = control.get_id();
+        let name = id.get_name().unwrap_or("microphone");
+        let channel = SelemChannelId::mono();
+        let range = control.get_capture_volume_range();
+        let Ok(before) = control.get_capture_volume(channel) else {
+            continue;
+        };
+        let wanted = wanted_volume(before, range, percentage);
+        if wanted != before {
+            if let Err(e) = control.set_capture_volume_all(wanted) {
+                eprintln!("kitchen-voice: can't change the volume of {name}: {e}");
+            }
+        }
+        // It may have rounded.
+        let now = control.get_capture_volume(channel).unwrap_or(before);
+        let db = match control.get_capture_vol_db(channel) {
+            Ok(db) => format!(", {:.1} dB", db.to_db()),
+            Err(_) => String::new(),
+        };
+        eprintln!(
+            "kitchen-voice: volume of {name}: {now} of {}{db} (was {before})",
+            range.1
+        );
+    }
+}
+
+fn wanted_volume(now: i64, (least, most): (i64, i64), percentage: Option<u8>) -> i64 {
+    let at = |percentage: u8| least + (most - least) * i64::from(percentage) / 100;
+    match percentage {
+        Some(percentage) => at(percentage),
+        None => now.max(at(LOWEST_VOLUME)),
+    }
 }
 
 pub struct Device {
@@ -284,6 +329,17 @@ mod tests {
         assert_eq!(peak(&sound(vec![0.5]).at_volume(100)), 0.5);
         let quieter = peak(&sound(vec![0.5]).at_volume(80));
         assert!((quieter - 0.25).abs() < 0.01, "{quieter}");
+    }
+
+    #[test]
+    fn microphone_volume() {
+        assert_eq!(wanted_volume(0, (0, 16), None), 11);
+        assert_eq!(wanted_volume(14, (0, 16), None), 14);
+        assert_eq!(wanted_volume(14, (0, 16), Some(50)), 8);
+        assert_eq!(wanted_volume(0, (0, 16), Some(100)), 16);
+        assert_eq!(wanted_volume(-10, (-20, 0), Some(0)), -20);
+        // Nothing to choose from.
+        assert_eq!(wanted_volume(0, (0, 0), None), 0);
     }
 
     #[test]

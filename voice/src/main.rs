@@ -6,7 +6,7 @@
 //!   kitchen-voice do <command>    have the running service act on a command
 
 use kitchen_config::voice_ipc::{self, Message, State, Status, VOLUMES};
-use kitchen_config::Config;
+use kitchen_config::{Config, Voice};
 use kitchen_voice::audio::{self, Microphone};
 use kitchen_voice::listener::{Heard, Listener};
 use kitchen_voice::models::Models;
@@ -178,7 +178,7 @@ fn run() -> Result<(), String> {
     let mut skills = skills(&config, timers.clone());
     eprintln!("kitchen-voice: ready for {:?}", config.voice.wake_word);
 
-    record(config.voice.input_device.clone(), events.clone());
+    record(&config.voice, events.clone());
     watch_config(config, events);
 
     let say = |text: &str| match synthesizer.as_ref().map(|s| s.speak(text, 0)) {
@@ -294,9 +294,10 @@ fn run() -> Result<(), String> {
 
 /// Send audio from the microphone, and keep trying to get it back when it's
 /// not there.
-fn record(device: String, events: Sender<Event>) {
+fn record(options: &Voice, events: Sender<Event>) {
+    let (device, volume) = (options.input_device.clone(), options.input_volume);
     std::thread::spawn(move || loop {
-        let error = match Microphone::open(&device) {
+        let error = match Microphone::open(&device, volume) {
             Ok(mut microphone) => loop {
                 match microphone.read() {
                     Ok(samples) => {

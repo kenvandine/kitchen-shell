@@ -99,6 +99,9 @@ pub struct Voice {
     /// ALSA device names, or `auto` for the first card that can do it.
     pub input_device: String,
     pub output_device: String,
+    /// The microphone's own volume, as a percentage. `None` (`auto`) only
+    /// raises it if it's low.
+    pub input_volume: Option<u8>,
     /// Speak the replies (they're always shown on screen).
     pub spoken_replies: bool,
 }
@@ -111,6 +114,7 @@ impl Default for Voice {
             wake_sensitivity: Sensitivity::default(),
             input_device: "auto".into(),
             output_device: "auto".into(),
+            input_volume: None,
             spoken_replies: true,
         }
     }
@@ -320,10 +324,24 @@ fn parse_voice(v: &Value) -> Result<Voice, ConfigError> {
             }
             "input-device" => voice.input_device = parse_device(value, &name)?,
             "output-device" => voice.output_device = parse_device(value, &name)?,
+            "input-volume" => {
+                voice.input_volume = match as_string(value, &name)?.as_str() {
+                    "" | "auto" => None,
+                    other => match other.parse() {
+                        Ok(volume @ 0..=100) => Some(volume),
+                        _ => {
+                            return err(format!(
+                                "{name} must be auto or a percentage, 0 to 100 (got {other:?})"
+                            ))
+                        }
+                    },
+                }
+            }
             _ => {
                 return err(format!(
                     "voice: unknown option {key:?} (expected enabled, wake-word, \
-                     wake-sensitivity, input-device, output-device, spoken-replies)"
+                     wake-sensitivity, input-device, input-volume, output-device, \
+                     spoken-replies)"
                 ))
             }
         }
@@ -623,7 +641,7 @@ mod tests {
         let c = cfg(json!({
             "voice": {"enabled": "true", "wake-word": " Okay  Kitchen ",
                       "wake-sensitivity": "high", "input-device": "plughw:CARD=ArrayUAC10",
-                      "output-device": "", "spoken-replies": false},
+                      "input-volume": 80, "output-device": "", "spoken-replies": false},
             "shopping-list": {"url": "https://list.tail1234.ts.net/"}
         }))
         .unwrap();
@@ -632,6 +650,7 @@ mod tests {
         assert_eq!(c.voice.wake_sensitivity, Sensitivity::High);
         assert_eq!(c.voice.input_device, "plughw:CARD=ArrayUAC10");
         assert_eq!(c.voice.output_device, "auto");
+        assert_eq!(c.voice.input_volume, Some(80));
         assert!(!c.voice.spoken_replies);
         assert_eq!(
             c.shopping_list.url.as_deref(),
@@ -646,6 +665,8 @@ mod tests {
             json!({"voice": {"wake-word": "hé kitchen"}}),
             json!({"voice": {"wake-word": "computer 5000"}}),
             json!({"voice": {"wake-sensitivity": "max"}}),
+            json!({"voice": {"input-volume": 101}}),
+            json!({"voice": {"input-volume": "loud"}}),
             json!({"voice": {"volume": 3}}),
             json!({"voice": true}),
             json!({"shopping-list": {"url": "list.lan:8100"}}),
