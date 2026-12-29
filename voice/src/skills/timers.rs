@@ -309,7 +309,7 @@ fn words(said: &str) -> Vec<&str> {
 }
 
 /// `running` and `ringing`: whether any timer is. That decides whether a
-/// bare "stop" or "how much time is left" has anything to do with timers.
+/// bare "stop" or "how long" has anything to do with timers.
 fn parse(said: &str, running: bool, ringing: bool) -> Option<Command> {
     let words = words(said);
     let first = *words.first()?;
@@ -360,10 +360,8 @@ fn parse(said: &str, running: bool, ringing: bool) -> Option<Command> {
             | "show"
             | "list"
     );
-    let about_time = said.starts_with("how much time")
-        || said.starts_with("how much longer")
-        || said.starts_with("how long");
-    if asking && (timer || running && about_time) {
+    let about_time = said.starts_with("how much time") || said.starts_with("how much longer");
+    if asking && (timer || about_time || running && said.starts_with("how long")) {
         return Some(Command::Ask);
     }
 
@@ -674,9 +672,10 @@ mod tests {
         assert_eq!(parse("stop", true, false), None);
         let stop = Some(Command::Cancel(Which::Unsaid));
         assert_eq!(parse("stop", true, true), stop);
-        assert_eq!(parse("how much time is left", false, false), None);
+        assert_eq!(parse("how long", false, false), None);
+        assert_eq!(parse("how long", true, false), Some(Command::Ask));
         assert_eq!(
-            parse("how much time is left", true, false),
+            parse("how much time is left", false, false),
             Some(Command::Ask)
         );
         for said in [
