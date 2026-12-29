@@ -47,6 +47,49 @@ impl Sound {
     }
 }
 
+/// Brings what a quiet or distant microphone hears up to a steady level.
+/// The wake word model is only used to speech at a normal level.
+pub struct Leveler {
+    /// The recent peak, forgotten at some 3 dB per second.
+    peak: f32,
+    gain: f32,
+}
+
+impl Leveler {
+    const TARGET: f32 = 0.5;
+    const MOST: f32 = 30.0;
+
+    pub fn new() -> Self {
+        Leveler {
+            peak: Self::TARGET,
+            gain: 1.0,
+        }
+    }
+
+    pub fn level(&mut self, samples: &[f32]) -> Vec<f32> {
+        let now = samples.iter().fold(0.0f32, |max, s| max.max(s.abs()));
+        let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
+        self.peak = now.max(self.peak * 0.7f32.powf(seconds));
+        let from = self.gain;
+        let to = (Self::TARGET / self.peak).clamp(1.0, Self::MOST);
+        self.gain = to;
+        // Gently up, but down at once: too loud is worse.
+        let from = from.min(to);
+        let step = (to - from) / samples.len().max(1) as f32;
+        samples
+            .iter()
+            .enumerate()
+            .map(|(i, s)| s * (from + step * i as f32))
+            .collect()
+    }
+}
+
+impl Default for Leveler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Samples per read: 100 ms.
 const CHUNK: usize = SAMPLE_RATE as usize / 10;
 

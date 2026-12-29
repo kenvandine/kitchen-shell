@@ -1,0 +1,14 @@
+name: TEMPORARY experiment
+on:
+  push:
+    branches: ['claude/project-thread-tk5wbe']
+jobs:
+  wake-words:
+    runs-on: ubuntu-24.04-arm
+    env:
+      KITCHEN_VOICE_MODELS: ${{ github.workspace }}/voice-models
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libespeak-ng-dev pkg-config
+      - run: voice/fetch-models.sh --test voice-models
+      - run: cargo test --release -p kitchen-voice --test wake_words -- --ignored --nocapture
