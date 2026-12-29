@@ -9,7 +9,7 @@ mod common;
 
 use common::FakeList;
 use kitchen_config::voice_ipc::monotonic_ms;
-use kitchen_config::Voice;
+use kitchen_config::{Sensitivity, Voice};
 use kitchen_voice::audio::Sound;
 use kitchen_voice::listener::{Heard, Listener};
 use kitchen_voice::models::Models;
@@ -48,6 +48,48 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Things that sound a bit like a wake word, or are said to the dog.
+const TALK: &[&str] = &[
+    "At the end of the day, I think a nap is all we need.",
+    "Tina and Nathan are coming over, so set another place at the table.",
+    "Cut a thin layer of the butter and spread it on a thinner slice.",
+    "Is there anything in the fridge, or have the kids eaten all of it?",
+    "Hey, a theme party would be fun, I think. Ask Ethan and Anna.",
+    "The antenna on the roof fell down, and the arena is closed.",
+    "The meter on the thermometer says it is one hundred and sixty five degrees.",
+    "What's the diameter of that cake pan, nine inches?",
+    "Hey, the meter maid is coming, so move the car.",
+    "Can you read the meter for me, please?",
+    "A decimeter is ten centimeters, and a kilometer is a thousand meters.",
+    "Did you meet her at the farmers market last week?",
+    "Hey, did you meet her new boyfriend yet?",
+    "She said to meet her at the bakery at noon.",
+    "The meat or the fish, what should we cook tonight?",
+    "Apollo!",
+    "Hey Apollo, come here!",
+    "Apollo, sit. Good boy.",
+    "The kitchen is a mess, can you help me clean it up before they get here?",
+    "Hey, did you remember to feed the chickens this morning?",
+    "I want to apologize for being late, the pole on the corner fell down.",
+    "Hey, a polo shirt is fine for dinner, you don't need a tie.",
+    "Anna's tennis lesson is at three, and then we have to get groceries.",
+    "Hey, the arena show starts at seven, so let's eat at half past five.",
+    "Her niece is coming over, and her mother is bringing dessert.",
+    "Hey, her mess is all over the counter again.",
+    "The eclipse is so late tonight that the kids will be asleep.",
+    "Hey, collapse those boxes so they fit in the bin.",
+    "The panda or a koala, which one did you like best at the zoo?",
+    "Hey, can Dora come over and play after school?",
+    "The meter on the oven says it's still too cold for the pizza.",
+    "Hey, he has to eat before practice, so make him a sandwich.",
+    "Yesterday the best tea I had was at that little place downtown.",
+    "He's the one who has to yell every time the phone rings.",
+    "Hey kids, dinner is ready. Come and wash your hands.",
+    "I was reading about a restaurant that does all its cooking over an open fire.",
+    "Follow the recipe, add a pinch of salt, and let it rest for an hour.",
+    "They said it would rain all week, but it looks lovely out there.",
+];
+
 fn silence(seconds: f32) -> Vec<f32> {
     vec![0.0; (seconds * SAMPLE_RATE as f32) as usize]
 }
@@ -80,6 +122,28 @@ fn add_noise(samples: &mut [f32], db: f32) {
     for (s, n) in samples.iter_mut().zip(noise) {
         *s += n * gain;
     }
+}
+
+/// A kitchen: hard walls, with the speaker a few steps from the microphone.
+fn reverberate(samples: &[f32]) -> Vec<f32> {
+    let mut seed = 7u32;
+    let mut ir: Vec<f32> = (0..6400)
+        .map(|i| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let r = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+            0.045 * r * 10f32.powf(-3.0 * i as f32 / 8000.0)
+        })
+        .collect();
+    ir[0] = 1.0;
+    let mut out = vec![0.0; samples.len()];
+    for (k, h) in ir.iter().enumerate() {
+        for i in k..samples.len() {
+            out[i] += h * samples[i - k];
+        }
+    }
+    out
 }
 
 /// Play `audio` to the listener. Returns whether it woke up, and what it
@@ -200,6 +264,79 @@ fn ignores_conversation() {
     // does wake it for most speakers. A known weakness, so only reported.
     woken.retain(|(_, text)| !text.contains("meter"));
     assert!(woken.len() <= 1);
+}
+
+/// Athena is hard to hear: the wake word model by itself (`low` leaves it at
+/// that) misses most of them in a room with an echo.
+#[test]
+#[ignore = "needs the speech models"]
+fn athena_across_the_room() {
+    let models = Models::locate();
+    let voices = Synthesizer::new(&models, "test-voices").unwrap();
+    let speakers = [0, 60, 100, 180, 250, 330, 400, 500, 600, 700, 800, 850];
+    let clip = |text: &str, speaker: i32| {
+        let mut audio = silence(1.0);
+        audio.extend(at_model_rate(voices.speak(text, speaker).unwrap()));
+        audio.extend(silence(2.0));
+        let mut audio = reverberate(&audio);
+        let peak = audio.iter().fold(0.0f32, |max, s| max.max(s.abs()));
+        audio.iter_mut().for_each(|s| *s *= 0.7 / peak);
+        add_noise(&mut audio, -20.0);
+        audio
+    };
+    let command = "add milk to the shopping list.";
+    let clips: Vec<(&str, i32, Vec<f32>)> = ["Hey Athena.", "Hey Athena,", "Athena.", "Athena,"]
+        .into_iter()
+        .flat_map(|name| speakers.map(|speaker| (name, speaker)))
+        .map(|(name, speaker)| {
+            let text = match name.ends_with(',') {
+                true => format!("{name} {command}"),
+                false => name.to_string(),
+            };
+            (name, speaker, clip(&text, speaker))
+        })
+        .collect();
+    let talk: Vec<(&str, Vec<f32>)> = TALK
+        .iter()
+        .flat_map(|text| [0, 250, 600, 850].map(|speaker| (*text, clip(text, speaker))))
+        .collect();
+
+    for sensitivity in [Sensitivity::Low, Sensitivity::Medium, Sensitivity::High] {
+        let options = Voice {
+            wake_word: "athena".into(),
+            wake_sensitivity: sensitivity,
+            ..Voice::default()
+        };
+        let mut listener = Listener::new(&models, &options).unwrap();
+        let mut with_hey = 0;
+        for name in ["Hey Athena.", "Hey Athena,", "Athena.", "Athena,"] {
+            let (mut woken, mut said) = (0, Vec::new());
+            for (_, speaker, audio) in clips.iter().filter(|c| c.0 == name) {
+                let (woke, heard) = hear(&mut listener, audio);
+                woken += usize::from(woke);
+                said.push((*speaker, woke, heard));
+            }
+            println!("{sensitivity:?} {name:?}: woke for {woken} of 12: {said:?}");
+            if name.starts_with("Hey") {
+                with_hey += woken;
+            }
+        }
+        let mut falsely = Vec::new();
+        for (text, audio) in &talk {
+            if hear(&mut listener, audio).0 {
+                falsely.push(*text);
+            }
+        }
+        println!(
+            "{sensitivity:?}: woken by {} of {} others: {falsely:?}",
+            falsely.len(),
+            talk.len()
+        );
+        if sensitivity == Sensitivity::High {
+            assert!(with_hey >= 15, "woke for {with_hey} of 24");
+            assert!(falsely.len() <= 3);
+        }
+    }
 }
 
 /// What the replies cost. For judging a machine, so it only prints.

@@ -13,6 +13,7 @@ pub mod listener;
 pub mod models;
 pub mod phonemes;
 pub mod skills;
+mod sounds_like;
 pub mod speaker;
 pub mod status;
 pub mod wake_word;

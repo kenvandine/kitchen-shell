@@ -160,7 +160,7 @@ Timers keep running if the service restarts, but a reboot loses them.
 | `shopping-list.url` | *(none)* | base URL of the app; its REST API is at `<url>/api/v1` |
 | `voice.enabled` | `false` | run the voice service |
 | `voice.wake-word` | `demeter` | any phrase of 6 letters or more; it is also heard with "hey" in front. Common English words are heard best: `hey kitchen` does very well, `calypso` hardly works |
-| `voice.wake-sensitivity` | `medium` | `low`, `medium` or `high`: raise it if it doesn't hear you, lower it if it wakes by itself |
+| `voice.wake-sensitivity` | `medium` | `low`, `medium` or `high`: raise it if it doesn't hear you, lower it if it wakes by itself. Above `low`, the start of anything that's said is also checked with the slower, better speech-to-text model, on the device like the rest |
 | `voice.input-device` | `auto` | ALSA device to record from |
 | `voice.output-device` | `auto` | ALSA device to speak through |
 | `voice.spoken-replies` | `true` | `false` for replies on screen only |

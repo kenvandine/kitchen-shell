@@ -30,26 +30,17 @@ impl WakeWord {
     }
 
     fn any_of(models: &Models, phrases: &[&str], sensitivity: Sensitivity) -> Result<Self, String> {
+        let vocabulary = std::fs::read(models.file("wake-word/bpe.model")?)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| Vocabulary::parse(&bytes))
+            .map_err(|e| format!("can't read the wake word vocabulary: {e}"))?;
         // The boost makes the phrase easier to match, the threshold is how
         // sure the model has to be.
         let (boost, threshold) = match sensitivity {
             Sensitivity::Low => (1.0, 0.35),
             Sensitivity::Medium => (1.5, 0.2),
-            Sensitivity::High => (2.5, 0.1),
+            Sensitivity::High => (3.5, 0.06),
         };
-        Self::tuned(models, phrases, boost, threshold)
-    }
-
-    pub fn tuned(
-        models: &Models,
-        phrases: &[&str],
-        boost: f32,
-        threshold: f32,
-    ) -> Result<Self, String> {
-        let vocabulary = std::fs::read(models.file("wake-word/bpe.model")?)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| Vocabulary::parse(&bytes))
-            .map_err(|e| format!("can't read the wake word vocabulary: {e}"))?;
         let keywords = phrases
             .iter()
             .map(|phrase| {
