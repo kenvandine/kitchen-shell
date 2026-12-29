@@ -10,3 +10,5 @@
 /model/sites.json
 /model/wifi.env
 config.json
+/voice-models/
+/models/

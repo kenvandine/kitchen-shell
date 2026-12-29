@@ -27,10 +27,37 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev pkg-config
+            libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev pkg-config \
+            libasound2-dev libespeak-ng-dev
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
+
+  # Voice control end to end, on synthesized speech and the real models:
+  # wake word, speech-to-text, and a stand-in for the shopping list app. On
+  # arm64, like the Pi, though these machines are faster than one.
+  voice:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      KITCHEN_VOICE_MODELS: ${{ github.workspace }}/voice-models
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ALSA and espeak-ng headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libespeak-ng-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: voice-models
+          key: voice-models-${{ hashFiles('voice/fetch-models.sh') }}
+      - name: Fetch the speech models
+        run: '[ -d voice-models ] || voice/fetch-models.sh --test voice-models'
+      - name: Test on synthesized speech
+        run: |
+          cargo test --release -p kitchen-voice -- \
+            --ignored --nocapture --test-threads=1
 
   snap:
     # arm64 is the Raspberry Pi 5 target; amd64 is for VM testing.

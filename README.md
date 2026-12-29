@@ -52,6 +52,9 @@ client.
   swipe-from-edge goes back.
 * **Icons**: an emoji, a symbolic icon name, or an image path; if you don't
   set one, the site's favicon is used once it loads.
+* **Voice control** (optional): say "Hey Demeter, add eggs and two cartons of
+  milk to the shopping list", or "set a pasta timer for ten minutes". Speech
+  is processed on the device. See [Voice control](#voice-control).
 * **Live config**: `snap set` changes are validated and applied immediately,
   with no restart and no reload of sites that didn't change.
 
@@ -100,6 +103,7 @@ Site ids are snap config keys, so they're lowercase letters, digits and `-`.
 | `zoom` | `1.0` | global page zoom, 0.25 to 5.0 |
 | `theme` | `dark` | `dark`, `light` or `system` |
 | `clock-format` | `24h` | `24h` or `12h` |
+| `voice.*`, `shopping-list.url` | | see [Voice control](#voice-control) |
 | `daemon` | `true` on Core | run the shell as a service. Defaults to `false` on classic |
 
 A bad value is rejected by `snap set` with a message saying what's wrong,
@@ -111,6 +115,82 @@ error: cannot perform the following tasks:
 - Run configure hook of "kitchen-shell" snap (run hook "configure":
   kitchen-shell: sites.ha.url must be an http:// or https:// URL with a host (got "homeassistant.local"))
 ```
+
+## Voice control
+
+Off by default, because it means a microphone that is always listening. It
+needs a USB microphone (a far-field array such as a ReSpeaker copes best with
+a noisy kitchen) and the address of the homelab shopping list app:
+
+```sh
+sudo snap set kitchen-shell \
+  shopping-list.url=https://list.example.ts.net \
+  voice.enabled=true
+```
+
+Say "Hey Demeter" (dih-MEE-ter, the Greek goddess of the harvest), or tap
+**Speak** on the rail, and then for example the lines below. "Demeter" alone
+works too, but is missed more often when it's noisy.
+
+* "add eggs, bread and two cartons of milk to the shopping list"
+* "we're out of coffee"
+* "what's on the shopping list?", "do we need butter?"
+* "check off the bread", "remove the eggs from the list"
+* "clear the bought items", "empty the shopping list" (asks first)
+* "set a timer for ten minutes", "set a pasta timer for an hour and a half"
+* "how much time is left?", "add five minutes to the pasta timer"
+* "cancel the pasta timer", or just "stop" when one is ringing
+
+The wake word and the command can be one sentence. What was heard and the
+reply appear at the bottom of the screen, and the reply is spoken. If a name
+fits several items it asks which one you mean, and listens for the answer.
+
+**Volume** on the rail sets how loud replies, chimes and alarms are, from 10 to
+100%. There's no silence, so that a timer is never missed; for replies on
+screen only, set `voice.spoken-replies=false`. If 100% isn't enough, turn up
+the screen or speaker itself.
+
+Timers are built in and need no server. Each has a countdown on the rail; tap
+it to cancel. When one goes off it sounds an alarm, and a card with a Stop
+button comes up over whatever is on screen. An alarm gives up after 5 minutes.
+Timers keep running if the service restarts, but a reboot loses them.
+
+| Option | Default | |
+| --- | --- | --- |
+| `shopping-list.url` | *(none)* | base URL of the app; its REST API is at `<url>/api/v1` |
+| `voice.enabled` | `false` | run the voice service |
+| `voice.wake-word` | `demeter` | any phrase of 6 letters or more; it is also heard with "hey" in front. Common English words are heard best: `hey kitchen` does very well, `calypso` hardly works |
+| `voice.wake-sensitivity` | `medium` | `low`, `medium` or `high`: raise it if it doesn't hear you, lower it if it wakes by itself. Above `low`, the start of anything that's said is also checked with the slower, better speech-to-text model, on the device like the rest |
+| `voice.input-device` | `auto` | ALSA device to record from |
+| `voice.output-device` | `auto` | ALSA device to speak through |
+| `voice.spoken-replies` | `true` | `false` for replies on screen only |
+
+`ignore-tls-errors` applies to the shopping list too.
+
+`auto` takes the first microphone, and the first speaker that isn't HDMI. To
+see and test what's there:
+
+```sh
+sudo kitchen-shell.voice-control devices
+sudo kitchen-shell.voice-control say "Can you hear me?"
+sudo kitchen-shell.voice-control do "add milk to the shopping list"  # typed, not spoken
+sudo snap logs -f kitchen-shell.voice
+```
+
+**Privacy.** Audio never leaves the device and is never stored, and what was
+said isn't logged. Only the resulting change goes to the shopping list app.
+
+**How it works.** `kitchen-voice` is a separate service in the snap. It uses
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) to run a small keyword
+spotter all the time and, once woken, Silero voice activity detection,
+NVIDIA's Parakeet speech-to-text and a Piper voice. Commands are matched against
+patterns (`voice/src/skills/shopping/command.rs`), not a language model. The
+models add about 200 MB to the snap. Audio goes straight to ALSA through the
+`alsa` interface, since Ubuntu Core has no sound server; if you add one,
+point the device options elsewhere or the two will compete for the hardware.
+
+**Adding skills.** Implement the `Skill` trait (`voice/src/skills/mod.rs`) and
+add it to `skills()` in `voice/src/main.rs`.
 
 ## Building the image
 
@@ -256,7 +336,8 @@ These belong to Ubuntu Frame, not kitchen-shell:
 ## Developing
 
 ```sh
-sudo apt install libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev
+sudo apt install libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
+                 libasound2-dev libespeak-ng-dev
 cargo test
 KITCHEN_SHELL_WINDOWED=1 KITCHEN_SHELL_CONFIG=$PWD/config.json cargo run -p kitchen-shell
 ```
@@ -276,6 +357,9 @@ Layout:
 * `config/`: `kitchen-config`, the option schema and validation (no GTK, so
   the configure hook can run it), with unit tests
 * `shell/`: the GTK4 shell (`ui.rs`, `style.css`)
+* `voice/`: the voice service. `./voice/fetch-models.sh models` and
+  `KITCHEN_VOICE_MODELS=$PWD/models` let it run outside the snap;
+  `voice/tests/speech.rs` tests it on synthesized speech
 * `snap/`: snapcraft.yaml (core26; GTK4, libadwaita, WebKitGTK and Mesa
   staged from the 26.04 archive, as gamepad-shell does), `install` and
   `configure` hooks, and `wayland-launch`, which waits for Frame's socket

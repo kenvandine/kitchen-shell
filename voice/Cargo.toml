@@ -1,0 +1,28 @@
+[package]
+name = "kitchen-voice"
+description = "Offline voice control for kitchen-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# `static` links sherpa-onnx into the binary; its build script downloads the
+# prebuilt libraries. `shared` is for building against a copy you already
+# have (SHERPA_ONNX_LIB_DIR), without a download.
+default = ["static"]
+static = ["sherpa-onnx/static"]
+shared = ["sherpa-onnx/shared"]
+
+[dependencies]
+kitchen-config = { path = "../config" }
+alsa = "0.12"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Speech runtime: wake word, voice activity, speech-to-text and Piper voices.
+sherpa-onnx = { version = "2.0.4", default-features = false }
+unicode-normalization = "0.1"
+ureq = { version = "3", features = ["json"] }
+
+[dev-dependencies]
+tiny_http = "0.12"

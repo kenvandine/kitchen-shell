@@ -82,6 +82,7 @@ qemu-system-x86_64 \
     -device virtio-vga -display none \
     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:"$PORT"-:22 \
     -device virtio-net-pci,netdev=net0 \
+    -audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
     -serial file:"$OUT/serial.log" \
     -monitor unix:"$OUT/monitor.sock",server,nowait \
     -pidfile "$OUT/qemu.pid" -daemonize
@@ -123,8 +124,10 @@ show() {
 show "state" 'snap list; echo; snap connections kitchen-shell; echo;
     snap connections ubuntu-frame; echo; snap connections ubuntu-frame-osk;
     echo; snap services; echo; sudo snap get -d ubuntu-frame;
-    echo; cloud-init status --long; echo; sudo journalctl -t kitchen-setup -o cat;
+    echo; cloud-init status --long;
     echo; sudo snap get kitchen-shell sites 2>/dev/null | head -n 20' state.txt
+show "setup-device.sh log" 'sudo journalctl -t kitchen-setup -o cat' setup.txt
+show "snap warnings" 'snap warnings --all' snap-warnings.txt
 show "ubuntu-frame log" 'sudo journalctl -b -n 80 -o cat -u snap.ubuntu-frame.daemon.service' ubuntu-frame.log
 show "kitchen-shell log" 'sudo journalctl -b -n 80 -o cat -u snap.kitchen-shell.kitchen-shell.service' kitchen-shell.log
 show "drm" 'ls -l /dev/dri; cat /sys/class/drm/*/status 2>/dev/null' drm.txt
@@ -137,8 +140,35 @@ if [ -n "${CI:-}" ] && [ -s "$OUT/screen.png" ]; then
     echo "----- END screen.png base64 -----"
 fi
 
+# Voice control, off until now, with a microphone that hears only silence:
+# do the service, its models and its access to the sound card work confined?
+log "turning voice control on"
+vm 'sudo snap set kitchen-shell voice.enabled=true shopping-list.url=http://127.0.0.1:9' \
+    || fail "couldn't turn voice control on"
+n=0
+until vm 'sudo journalctl -b -o cat -u snap.kitchen-shell.voice.service' 2>/dev/null \
+        | grep -q 'listening on'; do
+    n=$((n + 1))
+    [ "$n" -lt 12 ] || break
+    sleep 5
+done
+sleep 5
+show "voice log" 'sudo journalctl -b -n 80 -o cat -u snap.kitchen-shell.voice.service' voice.log
+show "voice tools" 'sudo kitchen-shell.voice-control devices;
+    sudo kitchen-shell.voice-control say "Voice control works." && echo spoken;
+    sudo kitchen-shell.voice-control do "add milk to the shopping list";
+    sudo kitchen-shell.voice-control do "set a pasta timer for ten minutes"' voice-tools.txt
+screenshot voice || true
+if [ -n "${CI:-}" ] && [ -s "$OUT/voice.png" ]; then
+    echo "----- BEGIN voice.png base64 -----"
+    base64 -w 0 "$OUT/voice.png"; echo
+    echo "----- END voice.png base64 -----"
+fi
+
 [ "$setup_ok" = 1 ] || fail "setup-device.sh didn't finish within 10 minutes"
-grep -q 'applying sites' "$OUT/state.txt" && ! grep -q 'WARNING' "$OUT/state.txt" \
+# Not snapd's "WARNING: There is 1 new warning", which can follow any command.
+grep -q 'applying sites' "$OUT/setup.txt" \
+        && ! grep 'WARNING' "$OUT/setup.txt" | grep -qv "See 'snap warnings'" \
     || [ -n "${NO_SITES:-}" ] || fail "setup-device.sh didn't apply the sites (set NO_SITES=1 for an image built without --sites)"
 # snapd turns cloud-init off once it has run on Core, so "disabled" is a
 # normal status here; what matters is that it logged no errors.
@@ -151,5 +181,13 @@ grep -q '^kitchen-shell\.kitchen-shell .* active' "$OUT/state.txt" \
 grep -q '^ubuntu-frame\.daemon .* active' "$OUT/state.txt" \
     || fail "ubuntu-frame isn't running"
 
-echo "::notice::boot test: first boot OK (SSH, seeding, setup-device.sh, Frame + kitchen-shell running)"
+grep -q 'ready for' "$OUT/voice.log" && grep -q 'listening on' "$OUT/voice.log" \
+    || fail "the voice service isn't listening"
+grep -qx 'spoken' "$OUT/voice-tools.txt" || fail "voice control can't speak"
+grep -q "can't reach the shopping list" "$OUT/voice-tools.txt" \
+    || fail "voice control didn't act on a command"
+grep -q 'Pasta timer set for 10 minutes' "$OUT/voice-tools.txt" \
+    || fail "voice control didn't set a timer"
+
+echo "::notice::boot test: first boot OK (SSH, seeding, setup-device.sh, Frame + kitchen-shell + voice running)"
 log "passed"

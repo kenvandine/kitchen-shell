@@ -47,6 +47,10 @@ connect ubuntu-frame-osk:wayland   ubuntu-frame:wayland
 
 connect kitchen-shell:opengl         :opengl
 
+# The microphone and speaker for voice control. Nothing listens until
+# voice.enabled is set.
+connect kitchen-shell:alsa           :alsa
+
 if [ -n "$SITES" ] && [ -f "$SITES" ]; then
     log "applying sites from $SITES"
     # snap set parses a JSON value, so the whole array goes in one key.
