@@ -4,8 +4,10 @@
 //! appliance with one microphone and one speaker has no need of one.
 
 use crate::SAMPLE_RATE;
+use alsa::mixer::{Mixer, Selem, SelemChannelId};
 use alsa::pcm::{Access, Format, HwParams, PCM};
 use alsa::{Card, Direction, ValueOr};
+use sherpa_onnx::LinearResampler;
 
 pub struct Sound {
     pub samples: Vec<f32>,
@@ -47,56 +49,12 @@ impl Sound {
     }
 }
 
-/// Brings what a quiet or distant microphone hears up to a steady level.
-/// The wake word model is only used to speech at a normal level.
-pub struct Leveler {
-    /// The recent peak, forgotten at some 3 dB per second.
-    peak: f32,
-    gain: f32,
-}
-
-impl Leveler {
-    const TARGET: f32 = 0.5;
-    const MOST: f32 = 30.0;
-
-    pub fn new() -> Self {
-        Leveler {
-            peak: Self::TARGET,
-            gain: 1.0,
-        }
-    }
-
-    pub fn level(&mut self, samples: &[f32]) -> Vec<f32> {
-        let now = samples.iter().fold(0.0f32, |max, s| max.max(s.abs()));
-        let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
-        self.peak = now.max(self.peak * 0.7f32.powf(seconds));
-        let from = self.gain;
-        let to = (Self::TARGET / self.peak).clamp(1.0, Self::MOST);
-        self.gain = to;
-        // Gently up, but down at once: too loud is worse.
-        let from = from.min(to);
-        let step = (to - from) / samples.len().max(1) as f32;
-        samples
-            .iter()
-            .enumerate()
-            .map(|(i, s)| s * (from + step * i as f32))
-            .collect()
-    }
-}
-
-impl Default for Leveler {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Samples per read: 100 ms.
-const CHUNK: usize = SAMPLE_RATE as usize / 10;
-
 pub struct Microphone {
     pcm: PCM,
     channels: usize,
     buffer: Vec<i16>,
+    /// From the microphone's own rate to [`SAMPLE_RATE`], if they differ.
+    resampler: Option<LinearResampler>,
 }
 
 impl Microphone {
@@ -109,13 +67,29 @@ impl Microphone {
         // first channel, so take that one. Left to itself ALSA would mix
         // the raw microphones in.
         let channels = native_channels(&name).unwrap_or(1);
-        configure(&pcm, SAMPLE_RATE as u32, channels).map_err(explain)?;
+        // Cheap USB microphones only do 48 kHz. ALSA would convert that, but
+        // without filtering, so hiss above what 16 kHz can hold ends up
+        // on top of the speech.
+        let rate = native_rate(&name).unwrap_or(SAMPLE_RATE as u32);
+        configure(&pcm, rate, channels).map_err(explain)?;
+        let resampler = match rate == SAMPLE_RATE as u32 {
+            true => None,
+            false => Some(
+                LinearResampler::create(rate as i32, SAMPLE_RATE)
+                    .ok_or_else(|| format!("can't record from {name} at {rate} Hz"))?,
+            ),
+        };
         pcm.start().map_err(explain)?;
-        eprintln!("kitchen-voice: listening on {name} ({channels} channel(s))");
+        eprintln!("kitchen-voice: listening on {name} ({channels} channel(s), {rate} Hz)");
+        for gain in capture_gains(&name) {
+            eprintln!("kitchen-voice: microphone setting: {gain}");
+        }
         Ok(Microphone {
             pcm,
             channels: channels as usize,
-            buffer: vec![0; CHUNK * channels as usize],
+            // 100 ms at a time.
+            buffer: vec![0; rate as usize / 10 * channels as usize],
+            resampler,
         })
     }
 
@@ -125,11 +99,15 @@ impl Microphone {
         loop {
             match io.readi(&mut self.buffer) {
                 Ok(frames) => {
-                    return Ok(self.buffer[..frames * self.channels]
+                    let samples: Vec<f32> = self.buffer[..frames * self.channels]
                         .iter()
                         .step_by(self.channels)
                         .map(|s| f32::from(*s) / 32768.0)
-                        .collect())
+                        .collect();
+                    return Ok(match &self.resampler {
+                        Some(resampler) => resampler.resample(&samples, false),
+                        None => samples,
+                    });
                 }
                 // An overrun is recoverable; being unplugged isn't.
                 Err(e) => {
@@ -183,12 +161,48 @@ fn configure(pcm: &PCM, rate: u32, channels: u32) -> alsa::Result<()> {
     pcm.hw_params(&params)
 }
 
-/// The fewest channels the hardware behind a `plughw:` device records.
+/// The device behind a `plughw:` one, which converts nothing.
+fn hardware(name: &str) -> Option<&str> {
+    name.strip_prefix("plug").filter(|n| n.starts_with("hw:"))
+}
+
+/// The fewest channels a `plughw:` device really records.
 fn native_channels(name: &str) -> Option<u32> {
-    let hardware = name.strip_prefix("plug").filter(|n| n.starts_with("hw:"))?;
-    let pcm = PCM::new(hardware, Direction::Capture, true).ok()?;
+    let pcm = PCM::new(hardware(name)?, Direction::Capture, true).ok()?;
     let channels = HwParams::any(&pcm).ok()?.get_channels_min().ok();
     channels
+}
+
+/// The rate to record from a `plughw:` device at: ours if it can, or else
+/// one it can do.
+fn native_rate(name: &str) -> Option<u32> {
+    let pcm = PCM::new(hardware(name)?, Direction::Capture, true).ok()?;
+    let params = HwParams::any(&pcm).ok()?;
+    [SAMPLE_RATE as u32, 48_000, 44_100]
+        .into_iter()
+        .find(|rate| params.test_rate(*rate).is_ok())
+}
+
+/// What the microphone's own volume is set to. For the log: too low is a
+/// common reason not to be heard.
+fn capture_gains(name: &str) -> Vec<String> {
+    let card = hardware(name).and_then(|n| n.split(',').next());
+    let Some(mixer) = card.and_then(|card| Mixer::new(card, true).ok()) else {
+        return Vec::new();
+    };
+    mixer
+        .iter()
+        .filter_map(Selem::new)
+        .filter(|control| control.has_capture_volume())
+        .filter_map(|control| {
+            let volume = control.get_capture_volume(SelemChannelId::mono()).ok()?;
+            let (_, most) = control.get_capture_volume_range();
+            let db = control.get_capture_vol_db(SelemChannelId::mono()).ok()?;
+            let id = control.get_id();
+            let name = id.get_name().ok()?;
+            Some(format!("{name} {volume} of {most} ({:.1} dB)", db.to_db()))
+        })
+        .collect()
 }
 
 pub struct Device {

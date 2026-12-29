@@ -128,7 +128,8 @@ fn wake_words() {
         audio
     };
     println!("WAKE conditions: clean, noise, noise-20, noise-35, room, room-20, room-35");
-    let words = [("athena", "Athena"), ("demeter", "Dih-meeter")];
+    let words = [("athena", "Athena")];
+    #[allow(clippy::type_complexity)]
     let mut said: Vec<(&str, String, Vec<Vec<Vec<f32>>>)> = Vec::new();
     for (word, name) in words {
         for spoken in [name.to_string(), format!("Hey {name}")] {
@@ -160,10 +161,10 @@ fn wake_words() {
     m.tokens = Some(models.file("wake-word/tokens.txt").unwrap());
     let recognizer = sherpa_onnx::OnlineRecognizer::create(&config).unwrap();
     for (_, spoken, clips) in &said {
-        for condition in [0, 4, 6] {
+        for condition in [1, 4] {
             let heard: Vec<String> = clips
                 .iter()
-                .take(12)
+                .take(24)
                 .map(|c| {
                     let stream = recognizer.create_stream();
                     stream.accept_waveform(SAMPLE_RATE, &c[condition]);
@@ -181,36 +182,39 @@ fn wake_words() {
     let talk: Vec<(usize, Vec<f32>)> = TALK
         .iter()
         .enumerate()
-        .flat_map(|(i, t)| [0, 250, 400, 850].map(|s| (i, clip(t, s))))
+        .flat_map(|(i, t)| [0, 100, 180, 250, 400, 500, 700, 850].map(|s| (i, clip(t, s))))
         .collect();
+    const SETS: &[&[&str]] = &[
+        &["athena"],
+        &["athena", "athina", "ethina"],
+        &[
+            "athena", "athina", "ethina", "a theena", "aphena", "aseena", "pathina",
+        ],
+    ];
     let mut configs = Vec::new();
-    for (word, _) in words {
-        for spellings in [1, 4, 12] {
-            for sensitivity in [Sensitivity::Medium, Sensitivity::High] {
-                for level in [false, true] {
-                    configs.push((word, spellings, sensitivity, level));
-                }
-            }
+    for set in SETS {
+        for tuning in [(1.5, 0.2), (2.5, 0.1), (3.5, 0.06), (4.5, 0.03)] {
+            configs.push((*set, tuning));
         }
     }
     let (configs, said, talk, models) = (&configs, &said, &talk, &models);
     std::thread::scope(|scope| {
         for part in 0..4 {
             scope.spawn(move || {
-                for (word, spellings, sensitivity, level) in configs.iter().skip(part).step_by(4) {
-                    let hey = format!("hey {word}");
-                    let mut wake =
-                        WakeWord::spelled(models, &[word, &hey], *spellings, *sensitivity).unwrap();
+                for (set, (boost, threshold)) in configs.iter().skip(part).step_by(4) {
+                    let hey: Vec<String> = set.iter().map(|w| format!("hey {w}")).collect();
+                    let all: Vec<&str> = set
+                        .iter()
+                        .copied()
+                        .chain(hey.iter().map(|h| h.as_str()))
+                        .collect();
+                    let mut wake = WakeWord::tuned(models, &all, *boost, *threshold).unwrap();
                     let mut hears = |audio: &[f32]| {
                         wake.reset();
-                        let mut leveler = kitchen_voice::audio::Leveler::new();
-                        audio.chunks(1600).any(|c| match level {
-                            true => wake.heard_in(&leveler.level(c)).is_some(),
-                            false => wake.heard_in(c).is_some(),
-                        })
+                        audio.chunks(1600).any(|c| wake.heard_in(c).is_some())
                     };
                     let mut line = String::new();
-                    for (_, spoken, clips) in said.iter().filter(|s| s.0 == *word) {
+                    for (_, spoken, clips) in said.iter() {
                         line += &format!("{spoken}:");
                         for condition in 0..7 {
                             let n = clips.iter().filter(|c| hears(&c[condition])).count();
@@ -220,7 +224,7 @@ fn wake_words() {
                     }
                     let wrong: Vec<usize> =
                         talk.iter().filter(|(_, a)| hears(a)).map(|t| t.0).collect();
-                    println!("WAKE {word} x{spellings} {sensitivity:?} level={level}: {line}false {wrong:?}");
+                    println!("WAKE {set:?} {boost} {threshold}: {line}false {wrong:?}");
                 }
             });
         }

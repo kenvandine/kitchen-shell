@@ -112,6 +112,7 @@ impl Listener {
             let Some(ago) = self.wake_word.heard_in(samples) else {
                 return Heard::Nothing;
             };
+            eprintln!("kitchen-voice: heard the wake word");
             self.wake_word_end = self.audio.len().saturating_sub(ago);
             self.voice_activity.reset();
             self.voice_activity.clear();
@@ -164,9 +165,11 @@ impl Listener {
         };
         let length = Duration::from_secs_f32(self.audio.len() as f32 / SAMPLE_RATE as f32);
         // Not the words: what's said in the kitchen doesn't belong in a log.
+        let peak = self.audio.iter().fold(0.0f32, |max, s| max.max(s.abs()));
         eprintln!(
-            "kitchen-voice: transcribed {length:.1?} of speech in {:.2?}",
-            started.elapsed()
+            "kitchen-voice: transcribed {length:.1?} of speech in {:.2?}, at {:.0} dB",
+            started.elapsed(),
+            20.0 * peak.max(1e-5).log10()
         );
 
         let wake_word = (self.head_start > 0).then_some(self.phrase.as_str());
