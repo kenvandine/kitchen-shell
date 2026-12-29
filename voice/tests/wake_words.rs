@@ -1,5 +1,4 @@
-use kitchen_config::Sensitivity;
-use kitchen_voice::{models::Models, speaker::Synthesizer, wake_word::WakeWord, SAMPLE_RATE};
+use kitchen_voice::{models::Models, speaker::Synthesizer, SAMPLE_RATE};
 use sherpa_onnx::LinearResampler;
 
 const SPEAKERS: [i32; 12] = [0, 60, 100, 180, 250, 330, 400, 500, 600, 700, 800, 850];
@@ -128,7 +127,7 @@ fn wake_words() {
         audio
     };
     println!("WAKE conditions: clean, noise, noise-20, noise-35, room, room-20, room-35");
-    let words = [("athena", "Athena")];
+    let words = [("athena", "Athena"), ("demeter", "Dih-meeter")];
     #[allow(clippy::type_complexity)]
     let mut said: Vec<(&str, String, Vec<Vec<Vec<f32>>>)> = Vec::new();
     for (word, name) in words {
@@ -152,81 +151,40 @@ fn wake_words() {
         }
     }
 
-    // What the model itself makes of the words.
-    let mut config = sherpa_onnx::OnlineRecognizerConfig::default();
+    // What the speech-to-text model makes of the start of what's said.
+    let mut config = sherpa_onnx::OfflineRecognizerConfig::default();
     let m = &mut config.model_config;
-    m.transducer.encoder = Some(models.file("wake-word/encoder.onnx").unwrap());
-    m.transducer.decoder = Some(models.file("wake-word/decoder.onnx").unwrap());
-    m.transducer.joiner = Some(models.file("wake-word/joiner.onnx").unwrap());
-    m.tokens = Some(models.file("wake-word/tokens.txt").unwrap());
-    let recognizer = sherpa_onnx::OnlineRecognizer::create(&config).unwrap();
+    m.transducer.encoder = Some(models.file("speech-to-text/encoder.onnx").unwrap());
+    m.transducer.decoder = Some(models.file("speech-to-text/decoder.onnx").unwrap());
+    m.transducer.joiner = Some(models.file("speech-to-text/joiner.onnx").unwrap());
+    m.model_type = Some("nemo_transducer".into());
+    m.tokens = Some(models.file("speech-to-text/tokens.txt").unwrap());
+    m.num_threads = 4;
+    let recognizer = sherpa_onnx::OfflineRecognizer::create(&config).unwrap();
+    // Clips open with half a second of silence.
+    let start = |a: &[f32], seconds: f32| {
+        let end = (8000 + (seconds * 16000.0) as usize).min(a.len());
+        let stream = recognizer.create_stream();
+        stream.accept_waveform(SAMPLE_RATE, &a[4000..end]);
+        recognizer.decode(&stream);
+        stream.get_result().unwrap().text
+    };
     for (_, spoken, clips) in &said {
-        for condition in [1, 4] {
-            let heard: Vec<String> = clips
-                .iter()
-                .take(24)
-                .map(|c| {
-                    let stream = recognizer.create_stream();
-                    stream.accept_waveform(SAMPLE_RATE, &c[condition]);
-                    stream.input_finished();
-                    while recognizer.is_ready(&stream) {
-                        recognizer.decode(&stream);
-                    }
-                    recognizer.get_result(&stream).unwrap().tokens.join("|")
-                })
-                .collect();
-            println!("WAKE heard {spoken} condition {condition}: {heard:?}");
+        for condition in [0, 1, 4, 6] {
+            for seconds in [1.0, 1.5] {
+                let heard: Vec<String> = clips
+                    .iter()
+                    .map(|c| start(&c[condition], seconds))
+                    .collect();
+                println!("WAKE start {spoken} condition {condition} {seconds} s: {heard:?}");
+            }
         }
     }
-
-    let talk: Vec<(usize, Vec<f32>)> = TALK
-        .iter()
-        .enumerate()
-        .flat_map(|(i, t)| [0, 100, 180, 250, 400, 500, 700, 850].map(|s| (i, clip(t, s))))
-        .collect();
-    const SETS: &[&[&str]] = &[
-        &["athena"],
-        &["athena", "athina", "ethina"],
-        &[
-            "athena", "athina", "ethina", "a theena", "aphena", "aseena", "pathina",
-        ],
-    ];
-    let mut configs = Vec::new();
-    for set in SETS {
-        for tuning in [(1.5, 0.2), (2.5, 0.1), (3.5, 0.06), (4.5, 0.03)] {
-            configs.push((*set, tuning));
-        }
+    for text in TALK {
+        let heard: Vec<String> = SPEAKERS
+            .iter()
+            .map(|s| start(&conditions(&clip(text, *s))[4], 1.5))
+            .collect();
+        println!("WAKE talk {heard:?}");
     }
-    let (configs, said, talk, models) = (&configs, &said, &talk, &models);
-    std::thread::scope(|scope| {
-        for part in 0..4 {
-            scope.spawn(move || {
-                for (set, (boost, threshold)) in configs.iter().skip(part).step_by(4) {
-                    let hey: Vec<String> = set.iter().map(|w| format!("hey {w}")).collect();
-                    let all: Vec<&str> = set
-                        .iter()
-                        .copied()
-                        .chain(hey.iter().map(|h| h.as_str()))
-                        .collect();
-                    let mut wake = WakeWord::tuned(models, &all, *boost, *threshold).unwrap();
-                    let mut hears = |audio: &[f32]| {
-                        wake.reset();
-                        audio.chunks(1600).any(|c| wake.heard_in(c).is_some())
-                    };
-                    let mut line = String::new();
-                    for (_, spoken, clips) in said.iter() {
-                        line += &format!("{spoken}:");
-                        for condition in 0..7 {
-                            let n = clips.iter().filter(|c| hears(&c[condition])).count();
-                            line += &format!(" {n}");
-                        }
-                        line += " of 24 | ";
-                    }
-                    let wrong: Vec<usize> =
-                        talk.iter().filter(|(_, a)| hears(a)).map(|t| t.0).collect();
-                    println!("WAKE {set:?} {boost} {threshold}: {line}false {wrong:?}");
-                }
-            });
-        }
-    });
 }
